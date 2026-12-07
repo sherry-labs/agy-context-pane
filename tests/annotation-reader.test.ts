@@ -25,7 +25,7 @@ describe("local Antigravity annotation .pbtxt reader", () => {
     expect(parseAnnotationTitle("archived:false  last_user_view_time:{seconds:1}")).toBeNull();
   });
 
-  it("reads real conversation titles from sibling annotations/*.pbtxt and lets local alias override", async () => {
+  it("reads real conversation titles from sibling annotations/*.pbtxt and keeps them authoritative over stale local aliases", async () => {
     const root = tempDirectory();
     const brainDir = join(root, "brain");
     const dataDir = join(root, "data");
@@ -54,15 +54,16 @@ describe("local Antigravity annotation .pbtxt reader", () => {
       titleSource: "annotation",
     });
 
-    const renamed = await manager.renameConversation(convId, "Custom Local Name");
-    expect(renamed.snapshot.activeSession).toMatchObject({
-      title: "Custom Local Name",
-      titleSource: "alias",
-    });
-
-    const reset = await manager.renameConversation(convId, "");
-    expect(reset.snapshot.activeSession).toMatchObject({
-      title: "Antigravity Context Pane Plugin Development",
+    // Even if a stale alias exists locally, the real Antigravity annotation title stays authoritative
+    // so renames in Antigravity always propagate into the plugin.
+    await manager.renameConversation(convId, "Stale Local Name");
+    writeFileSync(
+      join(annotationsDir, `${convId}.pbtxt`),
+      'title:"Renamed Inside Antigravity"  last_user_view_time:{seconds:2}\n',
+    );
+    const synced = await manager.getSnapshot({ forceRefresh: true });
+    expect(synced.activeSession).toMatchObject({
+      title: "Renamed Inside Antigravity",
       titleSource: "annotation",
     });
   });

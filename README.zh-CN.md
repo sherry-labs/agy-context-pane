@@ -47,8 +47,8 @@
 - **打开日志 / 复制报告**：通过 `com.google.antigravity/toggle-aux-pane` 直接打开当前 `transcript.jsonl`（不支持时降级复制路径），并支持一键复制精简 Markdown 用量报告。
 
 ### 5. 防抢屏锁定、标题重命名、设置抽屉与全局总览页
-- **死锁会话防抢屏**：默认跟踪最近活跃的用户对话（自动避让子代理）；锁定后后台对话与子代理均不会跳屏。
-- **真实标题与一键重命名（`✎`）**：自动读取 Antigravity 官方真实对话标题（优先 `ConversationService`，无环境变量时自动只读解析本机 `~/.gemini/antigravity/annotations/<id>.pbtxt` 并完整解码 UTF-8 中文转义），同时支持一键重命名（支持 API 时同步修改真实标题，否则保存持久化本地备注名至 `${PLUGIN_DATA}/state.json`）。
+- **死锁会话防抢屏**：会话选择下拉框自动过滤子代理，默认跟踪最近活跃的用户对话；锁定后后台对话与子代理均不会跳屏。
+- **单一数据源真实标题与双向同步重命名（`✎`）**：自动读取 Antigravity 官方真实对话标题（优先 `ConversationService`，否则只读解析本机 `~/.gemini/antigravity/annotations/<id>.pbtxt` 并完整解码 UTF-8 中文转义），在 Antigravity 中改名随时同步到插件；仅当 MCP 进程具备 `ConversationService` 写权限时才展示 `✎` 重命名按钮（调用 `UpdateConversation` 双向同步），杜绝本地别名与宿主标题脱节。
 - **轻量设置抽屉（`⚙`）**：直接在面板中修改黄/红灯阈值、自动刷新间隔（`3s` / `5s` / `10s` / `手动`）以及自定义/新增任意模型参考上限（实时持久化至 `${PLUGIN_DATA}`）。
 - **全局对话总览页（`global` 入口）**：一屏卡片网格浏览所有近期活跃对话的标题、模型、进度条与最后活跃时间，点击卡片直接进入详情（在 `global` 视图下自动隐藏依赖 `message` / `updateModelContext` 的按钮）。
 

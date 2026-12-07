@@ -462,31 +462,37 @@ function renderRescueBar(snapshot: ContextSnapshot, s: LocaleStrings): void {
 function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): void {
   const select = el.sessionSelect;
   select.replaceChildren();
-  if (snapshot.sessions.length === 0) {
+  const activeId = snapshot.activeSession?.conversationId ?? "";
+  const selectable = snapshot.sessions.filter(
+    (session) => !session.isSubagent || session.conversationId === activeId,
+  );
+  const canRenameSynced = snapshot.conversationApiAvailable && Boolean(snapshot.activeSession);
+  el.renameBtn.classList.toggle("hidden", !snapshot.conversationApiAvailable);
+  el.renameBtn.disabled = !canRenameSynced;
+  if (!canRenameSynced && renameOpen) {
+    renameOpen = false;
+    el.renameRow.classList.add("hidden");
+  }
+
+  if (selectable.length === 0) {
     const opt = document.createElement("option");
     opt.value = "";
     opt.textContent = s.noSessionsOption;
     select.append(opt);
     select.disabled = true;
-    el.renameBtn.disabled = true;
     return;
   }
   select.disabled = false;
-  el.renameBtn.disabled = !snapshot.activeSession;
-  for (const session of snapshot.sessions) {
+  for (const session of selectable) {
     const opt = document.createElement("option");
     opt.value = session.conversationId;
-    const prefix = session.isSubagent ? `${s.subagentTag} ` : "";
-    opt.textContent = `${prefix}${session.title} (${session.shortId})`;
+    opt.textContent = `${session.title} (${session.shortId})`;
     select.append(opt);
   }
-  const activeId = snapshot.activeSession?.conversationId ?? "";
   if (activeId) {
     select.value = activeId;
   }
-  el.renameInput.placeholder = snapshot.conversationApiAvailable
-    ? s.renamePlaceholderApi
-    : s.renamePlaceholderAlias;
+  el.renameInput.placeholder = s.renamePlaceholderApi;
 }
 
 function renderSettingsControls(snapshot: ContextSnapshot, s: LocaleStrings): void {

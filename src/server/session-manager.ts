@@ -205,25 +205,25 @@ export class SessionManager {
         const isSubagent =
           Boolean(meta?.parentConversationId) || (!state.hasUserInput && state.sawSystemMessage);
         const apiTitle = meta?.title || meta?.summary;
-        const alias = Object.hasOwn(sessionAliases, conversationId)
-          ? sessionAliases[conversationId]
-          : undefined;
-        const annotationTitle =
-          apiTitle || alias
-            ? null
-            : readLocalAnnotationTitle(this.options.brainDir, conversationId);
+        const annotationTitle = apiTitle
+          ? null
+          : readLocalAnnotationTitle(this.options.brainDir, conversationId);
+        const alias =
+          !apiTitle && !annotationTitle && Object.hasOwn(sessionAliases, conversationId)
+            ? sessionAliases[conversationId]
+            : undefined;
         const { projectName, firstUserTitle } = state;
         const transcriptTitle =
           projectName && firstUserTitle
             ? `[${projectName}] ${firstUserTitle}`
             : (firstUserTitle ?? `${isSubagent ? "Subagent" : "Session"} ${shortId}`);
-        const resolvedTitle = apiTitle || alias || annotationTitle || transcriptTitle;
+        const resolvedTitle = apiTitle || annotationTitle || alias || transcriptTitle;
         const titleSource = apiTitle
           ? "api"
-          : alias
-            ? "alias"
-            : annotationTitle
-              ? "annotation"
+          : annotationTitle
+            ? "annotation"
+            : alias
+              ? "alias"
               : "transcript";
         const lastUpdatedAt = latestTurn.createdAt;
         const timestamp = Date.parse(lastUpdatedAt);

@@ -48,8 +48,8 @@ Automatically stays compact on healthy sessions (`< warn%`) and expands with hig
 - **Open Log & Copy Report**: opens `transcript.jsonl` via `com.google.antigravity/toggle-aux-pane` (gracefully falling back to copying the path when unsupported) and copies a clean Markdown usage report.
 
 ### 5. Session Locking, Real Titles / Rename, Settings Drawer & Global Overview
-- **Deadlocked Session Lock**: defaults to the latest user session (deprioritizing transient subagents); once locked, background chats and spawned subagents never steal focus.
-- **Real Titles & Inline Rename (`✎`)**: reads official Antigravity titles automatically (`ConversationService` when available, or local `~/.gemini/antigravity/annotations/<id>.pbtxt` with full UTF-8 protobuf decoding), with one-click rename (`UpdateConversation` when available, or persistent local aliases in `${PLUGIN_DATA}/state.json`).
+- **Deadlocked Session Lock**: excludes subagents from the session dropdown and defaults to the latest user session; once locked, background chats and spawned subagents never steal focus.
+- **Single-Source-of-Truth Real Titles & Synced Rename (`✎`)**: reads official Antigravity titles automatically (`ConversationService` when available, or local `~/.gemini/antigravity/annotations/<id>.pbtxt` with full UTF-8 protobuf decoding) so renames inside Antigravity always propagate into the plugin immediately. The `✎` rename button is shown only when `ConversationService` is available in the MCP server environment (`UpdateConversation`), guaranteeing true bidirectional consistency without split-brain local aliases.
 - **Settings Drawer (`⚙`)**: adjust warn/danger thresholds (`%`), auto-refresh interval (`3s` / `5s` / `10s` / `Manual`), and add/remove custom model reference limits directly in UI (persisted to `${PLUGIN_DATA}/state.json` and `${PLUGIN_DATA}/model-limits.json`).
 - **Global Overview (`global` entrypoint)**: multi-column dashboard of all active conversations; clicking a card inspects its details while automatically hiding `message` / `updateModelContext` actions absent on the `global` surface.
 
