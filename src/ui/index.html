@@ -10,38 +10,97 @@
     <main id="app" class="pane">
       <header class="pane-header">
         <div class="brand">
-          <span class="brand-dot" aria-hidden="true"></span>
-          <span class="brand-title">Context Monitor</span>
+          <span class="brand-dot" id="status-dot" aria-hidden="true"></span>
+          <span class="brand-title" id="app-title">Context</span>
         </div>
-        <fieldset class="theme-capsule" aria-label="Theme mode">
-          <button type="button" class="theme-btn" data-theme="auto">自动</button>
-          <button type="button" class="theme-btn" data-theme="dark">深色</button>
-          <button type="button" class="theme-btn" data-theme="light">浅色</button>
-        </fieldset>
+        <div class="controls-row">
+          <fieldset class="capsule" aria-label="Language">
+            <button type="button" class="cap-btn locale-btn" data-locale="auto">Auto</button>
+            <button type="button" class="cap-btn locale-btn" data-locale="zh-CN">中</button>
+            <button type="button" class="cap-btn locale-btn" data-locale="en">EN</button>
+          </fieldset>
+          <fieldset class="capsule" aria-label="Theme">
+            <button type="button" class="cap-btn theme-btn" data-theme="auto">Auto</button>
+            <button type="button" class="cap-btn theme-btn" data-theme="dark">Dark</button>
+            <button type="button" class="cap-btn theme-btn" data-theme="light">Light</button>
+          </fieldset>
+        </div>
       </header>
 
-      <section class="card" id="status-card">
-        <div class="card-label">Host Theme Sync</div>
-        <div class="status-grid">
-          <div class="kv">
-            <span class="k">Bridge</span>
-            <span class="v" id="bridge-status">Connecting...</span>
-          </div>
-          <div class="kv">
-            <span class="k">Host Theme</span>
-            <span class="v" id="host-theme">unknown</span>
-          </div>
-          <div class="kv">
-            <span class="k">Active Theme</span>
-            <span class="v" id="active-theme">auto</span>
-          </div>
-          <div class="kv">
-            <span class="k">Host CSS Vars</span>
-            <span class="v" id="host-vars-count">0</span>
-          </div>
+      <section class="session-bar">
+        <div class="session-select-wrap">
+          <select id="session-select" class="session-select" aria-label="Session"></select>
         </div>
-        <p class="hint" id="shell-message">Milestone 0 minimal side-pane shell initialized.</p>
+        <div class="session-actions">
+          <span id="mode-badge" class="mode-badge latest">Latest</span>
+          <button type="button" id="lock-btn" class="icon-btn" title="Lock session">Lock</button>
+          <button type="button" id="refresh-btn" class="icon-btn" title="Refresh">↻</button>
+        </div>
       </section>
+
+      <section id="warning-banner" class="banner warning hidden">
+        <span id="warning-text"></span>
+        <button type="button" id="warning-unlock-btn" class="banner-btn hidden">Unlock</button>
+      </section>
+
+      <section id="empty-state" class="card empty-card hidden">
+        <div class="empty-title" id="empty-title">Waiting for model turn</div>
+        <p class="empty-hint" id="empty-hint"></p>
+      </section>
+
+      <div id="metrics-view" class="metrics-stack hidden">
+        <section class="card hero-card">
+          <div class="hero-meta">
+            <span id="model-badge" class="model-badge">-</span>
+            <span id="turn-meta" class="turn-meta">-</span>
+          </div>
+
+          <div class="hero-main">
+            <div class="hero-label-row">
+              <span id="total-input-label" class="card-label">Last Input</span>
+              <span id="usage-pct" class="usage-pct hidden">0%</span>
+            </div>
+            <div class="hero-number-row">
+              <span id="total-input-val" class="hero-value">0</span>
+              <span id="limit-val" class="hero-limit hidden">/ 1,000,000</span>
+            </div>
+          </div>
+
+          <div id="progress-wrap" class="progress-wrap hidden">
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill ok" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="unknown-limit-note" class="subtle-note hidden"></div>
+          <div id="compact-banner" class="banner danger compact-inline hidden"></div>
+        </section>
+
+        <section class="stats-grid">
+          <article class="card stat-card">
+            <div id="cache-label" class="card-label">Cache Read</div>
+            <div id="cache-pct-val" class="stat-value">0%</div>
+            <div id="cache-sub" class="stat-sub">-</div>
+          </article>
+
+          <article class="card stat-card">
+            <div class="stat-head">
+              <span id="delta-label" class="card-label">Turn Delta</span>
+              <span id="delta-tag" class="delta-tag hidden"></span>
+            </div>
+            <div id="delta-val" class="stat-value">-</div>
+            <div id="delta-sub" class="stat-sub">-</div>
+          </article>
+        </section>
+
+        <section class="card trend-card">
+          <div class="trend-head">
+            <span id="trend-title" class="card-label">Recent 15 turns</span>
+            <span id="trend-meta" class="trend-meta">0</span>
+          </div>
+          <div id="trend-chart" class="trend-chart"></div>
+        </section>
+      </div>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>
