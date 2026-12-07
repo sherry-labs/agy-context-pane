@@ -12,6 +12,7 @@
         <div class="brand">
           <span class="brand-dot" id="status-dot" aria-hidden="true"></span>
           <span class="brand-title" id="app-title">Context</span>
+          <button type="button" id="back-overview-btn" class="link-btn hidden">← Overview</button>
         </div>
         <div class="controls-row">
           <fieldset class="capsule" aria-label="Language">
@@ -27,6 +28,8 @@
           <button type="button" id="settings-btn" class="gear-btn" title="Settings" aria-expanded="false">⚙</button>
         </div>
       </header>
+
+      <div id="toast-bar" class="toast hidden" role="status" aria-live="polite"></div>
 
       <section id="settings-drawer" class="card settings-drawer hidden">
         <div class="drawer-head">
@@ -70,113 +73,158 @@
         </div>
       </section>
 
-      <section class="session-bar">
-        <div class="session-select-wrap">
-          <select id="session-select" class="session-select" aria-label="Session"></select>
+      <section id="overview-view" class="overview-view hidden">
+        <div class="overview-head">
+          <span id="overview-title" class="card-label">Active Conversations</span>
+          <div class="overview-controls">
+            <label class="toggle-label">
+              <input id="overview-subagent-toggle" type="checkbox" />
+              <span id="overview-subagent-label">Subagents</span>
+            </label>
+            <button type="button" id="overview-refresh-btn" class="icon-btn" title="Refresh">↻</button>
+          </div>
         </div>
-        <div class="session-actions">
-          <span id="mode-badge" class="mode-badge latest">Latest</span>
-          <button type="button" id="lock-btn" class="icon-btn" title="Lock session">Lock</button>
-          <button type="button" id="refresh-btn" class="icon-btn" title="Refresh">↻</button>
+        <div id="overview-grid" class="overview-grid"></div>
+        <div id="overview-empty" class="card empty-card hidden">
+          <p id="overview-empty-text" class="empty-hint"></p>
         </div>
       </section>
 
-      <section id="warning-banner" class="banner warning hidden">
-        <span id="warning-text"></span>
-        <button type="button" id="warning-unlock-btn" class="banner-btn hidden">Unlock</button>
-      </section>
-
-      <section id="empty-state" class="card empty-card hidden">
-        <div class="empty-title" id="empty-title">Waiting for model turn</div>
-        <p class="empty-hint" id="empty-hint"></p>
-      </section>
-
-      <div id="metrics-view" class="metrics-stack hidden">
-        <section class="card hero-card">
-          <div class="hero-meta">
-            <span id="model-badge" class="model-badge">-</span>
-            <span id="turn-meta" class="turn-meta">-</span>
+      <div id="detail-view" class="detail-view">
+        <section class="session-bar">
+          <div class="session-select-row">
+            <div class="session-select-wrap">
+              <select id="session-select" class="session-select" aria-label="Session"></select>
+            </div>
+            <button type="button" id="rename-btn" class="icon-btn rename-icon-btn" title="Rename">✎</button>
           </div>
 
-          <div class="hero-main">
-            <div class="hero-label-row">
-              <span id="total-input-label" class="card-label">Last Input</span>
-              <span id="usage-pct" class="usage-pct hidden">0%</span>
-            </div>
-            <div class="hero-number-row">
-              <span id="total-input-val" class="hero-value">0</span>
-              <span id="limit-val" class="hero-limit hidden">/ 1,000,000</span>
-            </div>
+          <div id="rename-row" class="rename-row hidden">
+            <input id="rename-input" type="text" maxlength="80" />
+            <button type="button" id="rename-save-btn" class="mini-btn primary">Save</button>
+            <button type="button" id="rename-cancel-btn" class="mini-btn">Cancel</button>
           </div>
 
-          <div id="progress-wrap" class="progress-wrap hidden">
-            <div class="progress-track">
-              <div id="progress-fill" class="progress-fill ok" style="width: 0%"></div>
-            </div>
-          </div>
-
-          <div id="unknown-limit-note" class="subtle-note hidden"></div>
-          <div id="compact-banner" class="banner danger compact-inline hidden"></div>
-        </section>
-
-        <section class="stats-grid">
-          <article class="card stat-card">
-            <div id="cache-label" class="card-label">Cache Read</div>
-            <div id="cache-pct-val" class="stat-value">0%</div>
-            <div id="cache-sub" class="stat-sub">-</div>
-          </article>
-
-          <article class="card stat-card">
-            <div class="stat-head">
-              <span id="delta-label" class="card-label">Turn Delta</span>
-              <span id="delta-tag" class="delta-tag hidden"></span>
-            </div>
-            <div id="delta-val" class="stat-value">-</div>
-            <div id="delta-sub" class="stat-sub">-</div>
-          </article>
-        </section>
-
-        <section class="card trend-card">
-          <div class="trend-head">
-            <span id="trend-title" class="card-label">Recent 15 turns</span>
-            <div class="trend-head-right">
-              <span id="trend-meta" class="trend-meta">0</span>
-              <button type="button" id="timeline-toggle-btn" class="link-btn">Timeline ▾</button>
-            </div>
-          </div>
-          <div id="trend-chart" class="trend-chart"></div>
-          <div id="trend-inspector" class="trend-inspector"></div>
-          <div id="timeline-list" class="timeline-list hidden"></div>
-        </section>
-
-        <section id="ledger-card" class="card ledger-card hidden">
-          <div class="ledger-head">
-            <span id="ledger-title" class="card-label">Session Ledger</span>
-            <span id="ledger-facts" class="ledger-facts"></span>
-          </div>
-          <div class="ledger-grid">
-            <div class="ledger-cell">
-              <span id="ledger-in-label" class="ledger-k">New Input</span>
-              <span id="ledger-in-val" class="ledger-v">0</span>
-            </div>
-            <div class="ledger-cell">
-              <span id="ledger-cache-label" class="ledger-k">Cache Read</span>
-              <span id="ledger-cache-val" class="ledger-v">0</span>
-            </div>
-            <div class="ledger-cell">
-              <span id="ledger-out-label" class="ledger-k">Output</span>
-              <span id="ledger-out-val" class="ledger-v">0</span>
-            </div>
-            <div class="ledger-cell">
-              <span id="ledger-avg-label" class="ledger-k">Avg Cache</span>
-              <span id="ledger-avg-val" class="ledger-v">0%</span>
-            </div>
-          </div>
-          <div id="ledger-models-wrap" class="ledger-models-wrap hidden">
-            <div class="ledger-subhead" id="ledger-by-model-label">By Model</div>
-            <div id="ledger-models" class="ledger-models"></div>
+          <div class="session-actions">
+            <span id="mode-badge" class="mode-badge latest">Latest</span>
+            <button type="button" id="overview-btn" class="icon-btn">All</button>
+            <button type="button" id="lock-btn" class="icon-btn" title="Lock session">Lock</button>
+            <button type="button" id="refresh-btn" class="icon-btn" title="Refresh">↻</button>
           </div>
         </section>
+
+        <section id="warning-banner" class="banner warning hidden">
+          <span id="warning-text"></span>
+          <button type="button" id="warning-unlock-btn" class="banner-btn hidden">Unlock</button>
+        </section>
+
+        <section id="empty-state" class="card empty-card hidden">
+          <div class="empty-title" id="empty-title">Waiting for model turn</div>
+          <p class="empty-hint" id="empty-hint"></p>
+        </section>
+
+        <div id="metrics-view" class="metrics-stack hidden">
+          <section class="card hero-card">
+            <div class="hero-meta">
+              <span id="model-badge" class="model-badge">-</span>
+              <span id="turn-meta" class="turn-meta">-</span>
+            </div>
+
+            <div class="hero-main">
+              <div class="hero-label-row">
+                <span id="total-input-label" class="card-label">Last Input</span>
+                <span id="usage-pct" class="usage-pct hidden">0%</span>
+              </div>
+              <div class="hero-number-row">
+                <span id="total-input-val" class="hero-value">0</span>
+                <span id="limit-val" class="hero-limit hidden">/ 1,000,000</span>
+              </div>
+            </div>
+
+            <div id="progress-wrap" class="progress-wrap hidden">
+              <div class="progress-track">
+                <div id="progress-fill" class="progress-fill ok" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <div id="unknown-limit-note" class="subtle-note hidden"></div>
+            <div id="compact-banner" class="banner danger compact-inline hidden"></div>
+          </section>
+
+          <section id="rescue-card" class="card rescue-card">
+            <div class="rescue-head">
+              <span id="rescue-title" class="card-label">Quick Actions</span>
+              <button type="button" id="rescue-toggle-btn" class="link-btn">Actions ▾</button>
+            </div>
+            <div id="rescue-actions" class="rescue-grid hidden">
+              <button type="button" id="act-handoff" class="rescue-btn hidden">Draft Handoff</button>
+              <button type="button" id="act-new-chat" class="rescue-btn hidden">New Chat + Handoff</button>
+              <button type="button" id="act-lean" class="rescue-btn hidden">Lean Next Turn</button>
+              <button type="button" id="act-compact" class="rescue-btn">Copy /compact</button>
+              <button type="button" id="act-open-log" class="rescue-btn">Open Log</button>
+              <button type="button" id="act-copy-report" class="rescue-btn">Copy Report</button>
+            </div>
+          </section>
+
+          <section class="stats-grid">
+            <article class="card stat-card">
+              <div id="cache-label" class="card-label">Cache Read</div>
+              <div id="cache-pct-val" class="stat-value">0%</div>
+              <div id="cache-sub" class="stat-sub">-</div>
+            </article>
+
+            <article class="card stat-card">
+              <div class="stat-head">
+                <span id="delta-label" class="card-label">Turn Delta</span>
+                <span id="delta-tag" class="delta-tag hidden"></span>
+              </div>
+              <div id="delta-val" class="stat-value">-</div>
+              <div id="delta-sub" class="stat-sub">-</div>
+            </article>
+          </section>
+
+          <section class="card trend-card">
+            <div class="trend-head">
+              <span id="trend-title" class="card-label">Recent 15 turns</span>
+              <div class="trend-head-right">
+                <span id="trend-meta" class="trend-meta">0</span>
+                <button type="button" id="timeline-toggle-btn" class="link-btn">Timeline ▾</button>
+              </div>
+            </div>
+            <div id="trend-chart" class="trend-chart"></div>
+            <div id="trend-inspector" class="trend-inspector"></div>
+            <div id="timeline-list" class="timeline-list hidden"></div>
+          </section>
+
+          <section id="ledger-card" class="card ledger-card hidden">
+            <div class="ledger-head">
+              <span id="ledger-title" class="card-label">Session Ledger</span>
+              <span id="ledger-facts" class="ledger-facts"></span>
+            </div>
+            <div class="ledger-grid">
+              <div class="ledger-cell">
+                <span id="ledger-in-label" class="ledger-k">New Input</span>
+                <span id="ledger-in-val" class="ledger-v">0</span>
+              </div>
+              <div class="ledger-cell">
+                <span id="ledger-cache-label" class="ledger-k">Cache Read</span>
+                <span id="ledger-cache-val" class="ledger-v">0</span>
+              </div>
+              <div class="ledger-cell">
+                <span id="ledger-out-label" class="ledger-k">Output</span>
+                <span id="ledger-out-val" class="ledger-v">0</span>
+              </div>
+              <div class="ledger-cell">
+                <span id="ledger-avg-label" class="ledger-k">Avg Cache</span>
+                <span id="ledger-avg-val" class="ledger-v">0%</span>
+              </div>
+            </div>
+            <div id="ledger-models-wrap" class="ledger-models-wrap hidden">
+              <div class="ledger-subhead" id="ledger-by-model-label">By Model</div>
+              <div id="ledger-models" class="ledger-models"></div>
+            </div>
+          </section>
+        </div>
       </div>
     </main>
     <script type="module" src="./main.ts"></script>

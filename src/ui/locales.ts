@@ -28,6 +28,18 @@ export interface LocaleStrings {
   lockAction: string;
   unlockAction: string;
   refreshAction: string;
+  renameBtnTitle: string;
+  renamePlaceholderApi: string;
+  renamePlaceholderAlias: string;
+  renameSave: string;
+  renameCancel: string;
+  renameSavedApi: string;
+  renameSavedAlias: string;
+  overviewBtn: string;
+  backToOverview: string;
+  overviewTitle: string;
+  overviewShowSubagents: string;
+  overviewEmpty: string;
   subagentTag: string;
   totalInputLabel: string;
   unknownLimitNote: string;
@@ -39,6 +51,25 @@ export interface LocaleStrings {
   deltaInitial: string;
   deltaModelSwitch: string;
   deltaCompacted: string;
+  rescueTitle: string;
+  rescueToggleShow: string;
+  rescueToggleHide: string;
+  rescueHandoff: string;
+  rescueNewChat: string;
+  rescueLeanOn: string;
+  rescueLeanOff: string;
+  rescueCompact: string;
+  rescueOpenLog: string;
+  rescueCopyReport: string;
+  toastHandoffSent: string;
+  toastNewChatStarted: string;
+  toastLeanAttached: string;
+  toastLeanCleared: string;
+  toastCompactCopied: string;
+  toastLogOpened: string;
+  toastLogPathCopied: string;
+  toastReportCopied: string;
+  toastActionFailed: string;
   trendTitle: string;
   timelineToggleShow: string;
   timelineToggleHide: string;
@@ -57,9 +88,6 @@ export interface LocaleStrings {
   ledgerErrors: string;
   ledgerCompactions: string;
   ledgerByModel: string;
-  ledgerColModel: string;
-  ledgerColTurns: string;
-  ledgerColOutput: string;
   turnsUnit: string;
   stepPrefix: string;
   emptyTitle: string;
@@ -96,6 +124,18 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     lockAction: "Lock",
     unlockAction: "Unlock",
     refreshAction: "Refresh",
+    renameBtnTitle: "Rename conversation / alias",
+    renamePlaceholderApi: "Rename Antigravity conversation...",
+    renamePlaceholderAlias: "Local alias (empty to reset)...",
+    renameSave: "Save",
+    renameCancel: "Cancel",
+    renameSavedApi: "Renamed in Antigravity",
+    renameSavedAlias: "Saved local alias",
+    overviewBtn: "All",
+    backToOverview: "← Overview",
+    overviewTitle: "Active Conversations",
+    overviewShowSubagents: "Subagents",
+    overviewEmpty: "No conversations with recorded model turns yet.",
     subagentTag: "[Subagent]",
     totalInputLabel: "Last Input",
     unknownLimitNote: "Unknown model limit · exact tokens only",
@@ -107,6 +147,25 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     deltaInitial: "First turn",
     deltaModelSwitch: "Model switch",
     deltaCompacted: "/compact",
+    rescueTitle: "Quick Actions",
+    rescueToggleShow: "Actions ▾",
+    rescueToggleHide: "Actions ▴",
+    rescueHandoff: "Draft Handoff",
+    rescueNewChat: "New Chat + Handoff",
+    rescueLeanOn: "Lean Next Turn",
+    rescueLeanOff: "Lean ON · Clear",
+    rescueCompact: "Copy /compact",
+    rescueOpenLog: "Open Log",
+    rescueCopyReport: "Copy Report",
+    toastHandoffSent: "Handoff request sent to chat",
+    toastNewChatStarted: "Started new chat with handoff",
+    toastLeanAttached: "Lean-mode pill attached to next message",
+    toastLeanCleared: "Cleared lean-mode pill",
+    toastCompactCopied: "Copied /compact — paste (Ctrl+V) & press Enter",
+    toastLogOpened: "Opened transcript.jsonl in side pane",
+    toastLogPathCopied: "Copied transcript path to clipboard",
+    toastReportCopied: "Copied Markdown usage report",
+    toastActionFailed: "Action unavailable on this surface",
     trendTitle: "Recent 15 turns",
     timelineToggleShow: "Timeline ▾",
     timelineToggleHide: "Timeline ▴",
@@ -125,9 +184,6 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     ledgerErrors: "Errors",
     ledgerCompactions: "Compacts",
     ledgerByModel: "By Model",
-    ledgerColModel: "Model",
-    ledgerColTurns: "Turns",
-    ledgerColOutput: "Output",
     turnsUnit: "turns",
     stepPrefix: "Step",
     emptyTitle: "Waiting for model turn",
@@ -162,6 +218,18 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     lockAction: "锁定",
     unlockAction: "解锁",
     refreshAction: "刷新",
+    renameBtnTitle: "重命名对话 / 备注名",
+    renamePlaceholderApi: "修改 Antigravity 真实标题...",
+    renamePlaceholderAlias: "设置本地备注名（留空重置）...",
+    renameSave: "确定",
+    renameCancel: "取消",
+    renameSavedApi: "已同步修改对话标题",
+    renameSavedAlias: "已保存本地备注名",
+    overviewBtn: "总览",
+    backToOverview: "← 返回总览",
+    overviewTitle: "近期活跃对话",
+    overviewShowSubagents: "含子代理",
+    overviewEmpty: "暂无包含模型响应记录的对话。",
     subagentTag: "[子代理]",
     totalInputLabel: "上次总输入",
     unknownLimitNote: "未知模型上限 · 仅显示精确 Token",
@@ -173,6 +241,25 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     deltaInitial: "首轮",
     deltaModelSwitch: "切换模型",
     deltaCompacted: "/compact 压缩",
+    rescueTitle: "上下文抢救",
+    rescueToggleShow: "抢救动作 ▾",
+    rescueToggleHide: "抢救动作 ▴",
+    rescueHandoff: "整理交接摘要",
+    rescueNewChat: "带摘要开新对话",
+    rescueLeanOn: "下一句省流模式",
+    rescueLeanOff: "省流已挂载 · 取消",
+    rescueCompact: "复制 /compact",
+    rescueOpenLog: "打开日志",
+    rescueCopyReport: "复制报告",
+    toastHandoffSent: "已向当前对话发送交接摘要请求",
+    toastNewChatStarted: "已在同项目拉起带摘要的新对话",
+    toastLeanAttached: "已为下一句挂载省流提醒胶囊",
+    toastLeanCleared: "已取消省流提醒胶囊",
+    toastCompactCopied: "已复制 /compact — 在输入框按 Ctrl+V 回车即可压缩",
+    toastLogOpened: "已在侧栏打开 transcript.jsonl",
+    toastLogPathCopied: "已复制 transcript.jsonl 路径",
+    toastReportCopied: "已复制 Markdown 用量报告",
+    toastActionFailed: "当前视图不支持此操作",
     trendTitle: "最近 15 轮走势",
     timelineToggleShow: "近期轮次 ▾",
     timelineToggleHide: "近期轮次 ▴",
@@ -191,9 +278,6 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     ledgerErrors: "出错步数",
     ledgerCompactions: "压缩次数",
     ledgerByModel: "分模型统计",
-    ledgerColModel: "模型",
-    ledgerColTurns: "轮次",
-    ledgerColOutput: "累计输出",
     turnsUnit: "轮",
     stepPrefix: "步骤",
     emptyTitle: "等待模型响应",

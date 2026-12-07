@@ -14,6 +14,8 @@ const HEAD_BYTES = 256;
 const CHUNK_BYTES = 64 * 1024;
 const TITLE_LENGTH = 48;
 const MAX_RECENT_FILES = 8;
+const WORKSPACE_ROOTS = new Set(["projects", "repos", "workspace", "workspaces"]);
+const GENERATED_FOLDERS = new Set([".gemini", "brain", "browser_sandbox", "tmp", "temp"]);
 
 interface TranscriptState {
   byteOffset: number;
@@ -26,6 +28,7 @@ interface TranscriptState {
   modelUsage: Map<string, ModelUsageEntry>;
   latestAssistantText: string | null;
   recentFiles: string[];
+  projectName: string | null;
   firstUserTitle: string | null;
   hasUserInput: boolean;
   sawSystemMessage: boolean;
@@ -73,6 +76,45 @@ function filePath(value: unknown): string | undefined {
     }
   }
   return path;
+}
+
+function isProjectFolder(folder: string | undefined): folder is string {
+  if (!folder || folder.startsWith(".") || folder.endsWith(":")) return false;
+  const name = folder.toLowerCase();
+  return !WORKSPACE_ROOTS.has(name) && name !== "src" && name !== "users" && name !== "home";
+}
+
+export function extractProjectName(recentFiles: readonly string[]): string | null {
+  const paths = [...new Set(recentFiles.map((file) => file.trim().replaceAll("\\", "/")))];
+  const folders = paths
+    .map((path) => path.split(/\/+/).slice(0, -1))
+    .filter((parts) =>
+      parts.every((part) => part !== ".." && !GENERATED_FOLDERS.has(part.toLowerCase())),
+    );
+
+  for (const parts of folders) {
+    const root = parts.findIndex((part) => WORKSPACE_ROOTS.has(part.toLowerCase()));
+    const project = parts[root + 1];
+    if (root >= 0 && isProjectFolder(project)) return project;
+  }
+
+  const [first, ...rest] = folders.filter((parts) => parts.some(Boolean));
+  if (first && rest.length > 0) {
+    let shared: string | null = null;
+    for (const [index, part] of first.entries()) {
+      if (!rest.every((parts) => parts[index] === part)) break;
+      const parent = first[index - 1]?.toLowerCase();
+      if (parent !== "users" && parent !== "home" && isProjectFolder(part)) shared = part;
+    }
+    if (shared) return shared;
+  }
+
+  for (const parts of folders) {
+    const root = parts.findIndex((part) => part.toLowerCase() === "src");
+    const project = parts[root + 1];
+    if (root > 0 && isProjectFolder(project)) return project;
+  }
+  return null;
 }
 
 function summarizeTools(calls: unknown[], recentFiles: string[]): ToolCallSummary[] {
@@ -187,6 +229,7 @@ export class IncrementalTranscriptReader {
       state.byteOffset += count;
       this.consumeText(this.decoder.write(chunk.subarray(0, count)));
     }
+    state.projectName = extractProjectName(state.recentFiles);
     state.headSignature = head;
     state.lastSize = stat.size;
     state.lastMtimeMs = stat.mtimeMs;
@@ -354,6 +397,7 @@ export class IncrementalTranscriptReader {
       modelUsage,
       latestAssistantText: null,
       recentFiles: [],
+      projectName: null,
       firstUserTitle: null,
       hasUserInput: false,
       sawSystemMessage: false,

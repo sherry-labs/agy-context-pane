@@ -59,3 +59,11 @@ Observed in `e9ea3678-88fd-4206-b7a0-90a03334b4f6`:
 
 - **Error turns**: `PLANNER_RESPONSE` with `status === "ERROR"` (e.g., stream EOF) can still carry valid numeric `input_tokens` / `cache_read_tokens`. Keep numeric token records while preserving `status`, and safely skip any record lacking valid finite token fields.
 - **Subagent transcripts**: Subagent conversations (`04df918c`, `de8cc7c8`, `87d6650c`) begin with `step_index: 0, type: "SYSTEM_MESSAGE"` and contain no `USER_INPUT` records. Regular user conversations contain `USER_INPUT` whose `<USER_REQUEST>...</USER_REQUEST>` body yields a concise session preview title.
+
+## 6. v1.0.0 Empirical Verification (`tool_calls`, `ConversationService`, `/compact`)
+
+- **`tool_calls` schema (1,243 calls audited)**: 100% of `PLANNER_RESPONSE.tool_calls` entries use `{ name: string, args: Record<string, unknown> }`. File tool calls (`read_file`, `write_file`, `edit_file`) expose `args.Path` (often JSON-quoted strings), enabling workspace/project name extraction and handoff file lists without speculative attribution.
+- **Error counting**: `error` strings appear on both failed `PLANNER_RESPONSE` records (`status === "ERROR"`) and `ERROR_MESSAGE` records; both are counted in `SessionLedger.errorStepCount`.
+- **MCP Server environment & `ConversationService`**: Live verification against `agy-context-pane_monitor` showed that Antigravity injects `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` into agent shell commands (`run_command`), not into MCP server subprocesses. Accordingly, `ConversationApiClient` automatically activates official `product.v1.ConversationService` titles/renames when those variables are present and gracefully degrades to `[projectName]` extraction + persistent local aliases (`${PLUGIN_DATA}/state.json`) otherwise.
+- **`/compact` slash command handling**: Per official MCP App spec, `app.sendMessage()` delivers plain user text (whereas `/compact` is a composer-only slash command). The `/compact` rescue button therefore safely copies `/compact` to clipboard with a paste-and-Enter toast rather than wasting a model turn on literal text.
+

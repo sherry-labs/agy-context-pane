@@ -12,6 +12,8 @@ export type AlertLevel = "ok" | "warn" | "danger" | "unknown";
 
 export type SelectionMode = "latest" | "locked";
 
+export type TitleSource = "api" | "alias" | "transcript";
+
 export interface ToolCallSummary {
   name: string;
   count: number;
@@ -72,6 +74,8 @@ export interface SessionSummary {
   conversationId: string;
   shortId: string;
   title: string;
+  titleSource: TitleSource;
+  projectName: string | null;
   isSubagent: boolean;
   lastUpdatedAt: string;
   lastModel: string | null;
@@ -108,6 +112,8 @@ export interface ContextSnapshot {
   ledger: SessionLedger | null;
   activeTranscriptPath: string | null;
   handoffContext: HandoffContext | null;
+  conversationApiAvailable: boolean;
+  sessionAliases: Record<string, string>;
   customModelLimits: Record<string, number>;
   builtinModelLimits: Record<string, number>;
   sessions: SessionSummary[];

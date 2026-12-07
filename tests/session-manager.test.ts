@@ -7,10 +7,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ConversationApiClient } from "../src/server/conversation-api.js";
 import { DEFAULT_MODEL_LIMITS } from "../src/server/model-limits.js";
 import { SessionManager } from "../src/server/session-manager.js";
 import { StateStore } from "../src/server/state-store.js";
+import { extractProjectName } from "../src/server/transcript-reader.js";
 import { jsonLine, planner, tempDirectory, writeTranscript } from "./fixtures.js";
 
 const USER_A = "11111111-user-a";
@@ -21,25 +23,150 @@ const NEWER = "2026-12-07T11:00:00.000Z";
 const NEWEST = "2026-12-07T12:00:00.000Z";
 const USER_INPUT = { type: "USER_INPUT", content: "<USER_REQUEST>Run the tests</USER_REQUEST>" };
 const SYSTEM_MESSAGE = { type: "SYSTEM_MESSAGE" };
-const DEFAULT_SETTINGS = { warnThresholdPct: 60, dangerThresholdPct: 80, pollIntervalMs: 3000 };
+const DEFAULT_SETTINGS = {
+  warnThresholdPct: 60,
+  dangerThresholdPct: 80,
+  pollIntervalMs: 3000,
+  sessionAliases: {},
+};
 
-function setup() {
+function setup(conversationApi = new ConversationApiClient({ lsAddress: "", csrfToken: "" })) {
   const root = tempDirectory();
   const brainDir = join(root, "brain");
   const dataDir = join(root, "data");
-  const options = { brainDir, dataDir, modelLimitsPath: join(dataDir, "model-limits.json") };
+  const options = {
+    brainDir,
+    dataDir,
+    modelLimitsPath: join(dataDir, "model-limits.json"),
+    conversationApi,
+  };
   return { root, ...options, options, manager: new SessionManager(options) };
 }
 
 describe("session manager", () => {
-  it("follows the newest user session and honors an explicit focus without locking", () => {
+  it("prefers API titles and summaries, then aliases, then project-prefixed transcript titles", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        conversations: [
+          { id: USER_A, annotations: { title: " Real title " }, state: { summary: "Summary A" } },
+          { id: USER_B, annotations: { title: " " }, state: { summary: " Summary B " } },
+          { id: SUBAGENT, metadata: { parentConversationId: USER_A } },
+          { id: "system-agent", annotations: { title: "System agent" } },
+        ],
+      }),
+    );
+    const conversationApi = new ConversationApiClient({
+      lsAddress: "ls.invalid:42",
+      csrfToken: "fake-csrf",
+      fetchImpl,
+    });
+    const { brainDir, dataDir, manager } = setup(conversationApi);
+    const fileTurn = planner({
+      tool_calls: [
+        {
+          name: "read_file",
+          args: { Path: "d:\\AI\\projects\\agy-context-pane\\src\\ui\\main.ts" },
+        },
+      ],
+    });
+    for (const id of [USER_A, USER_B, "transcript-only"]) {
+      writeTranscript(brainDir, id, [USER_INPUT, fileTurn]);
+    }
+    writeTranscript(brainDir, SUBAGENT, [USER_INPUT, { ...fileTurn, created_at: NEWEST }]);
+    writeTranscript(brainDir, "system-agent", [SYSTEM_MESSAGE, planner({ created_at: NEWEST })]);
+    const store = new StateStore(dataDir);
+    store.setAlias(USER_A, "Alias A");
+    store.setAlias(USER_B, "Alias B");
+    store.setAlias(SUBAGENT, "Worker alias");
+
+    const snapshot = await manager.getSnapshot();
+    expect(snapshot.conversationApiAvailable).toBe(true);
+    expect(snapshot.activeSession?.isSubagent).toBe(false);
+    expect(snapshot.sessions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          conversationId: USER_A,
+          title: "Real title",
+          titleSource: "api",
+        }),
+        expect.objectContaining({ conversationId: USER_B, title: "Summary B", titleSource: "api" }),
+        expect.objectContaining({
+          conversationId: SUBAGENT,
+          title: "Worker alias",
+          titleSource: "alias",
+          isSubagent: true,
+        }),
+        expect.objectContaining({ conversationId: "system-agent", isSubagent: true }),
+        expect.objectContaining({
+          conversationId: "transcript-only",
+          title: "[agy-context-pane] Run the tests",
+          titleSource: "transcript",
+          projectName: "agy-context-pane",
+        }),
+      ]),
+    );
+    expect(JSON.stringify(snapshot)).not.toMatch(/ls\.invalid|fake-csrf/);
+    fetchImpl.mockRejectedValueOnce(new Error("offline"));
+    const offline = await manager.getSnapshot({ forceRefresh: true });
+    expect(offline.conversationApiAvailable).toBe(false);
+    expect(offline.sessions.find(({ conversationId }) => conversationId === USER_A)).toMatchObject({
+      title: "Alias A",
+      titleSource: "alias",
+    });
+  });
+
+  it("looks up a locked conversation outside the first API page", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ conversations: [] }))
+      .mockResolvedValueOnce(
+        Response.json({ conversation: { id: USER_A, annotations: { title: "Archived title" } } }),
+      );
+    const conversationApi = new ConversationApiClient({
+      lsAddress: "ls.invalid:42",
+      csrfToken: "fake",
+      fetchImpl,
+    });
+    const { brainDir, manager } = setup(conversationApi);
+    writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
+    expect(await manager.setPreferences({ lockedConversationId: USER_A })).toMatchObject({
+      conversationApiAvailable: true,
+      activeSession: { title: "Archived title", titleSource: "api" },
+    });
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringMatching(/\/ListConversations$/),
+      expect.stringMatching(/\/GetConversation$/),
+    ]);
+  });
+
+  it("saves and clears an alias across manager restarts with the API unconfigured", async () => {
+    const { brainDir, options, manager } = setup();
+    writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
+    expect(await manager.renameConversation(USER_A, "  Offline title  ")).toMatchObject({
+      renamedVia: "alias",
+      snapshot: {
+        conversationApiAvailable: false,
+        sessionAliases: { [USER_A]: "Offline title" },
+        activeSession: { title: "Offline title", titleSource: "alias" },
+      },
+    });
+    const restarted = new SessionManager(options);
+    expect((await restarted.getSnapshot()).activeSession?.title).toBe("Offline title");
+    expect(await restarted.renameConversation(USER_A, "")).toMatchObject({
+      renamedVia: "alias",
+      snapshot: { activeSession: { title: "Run the tests", titleSource: "transcript" } },
+    });
+    expect((await new SessionManager(options).getSnapshot()).sessionAliases).toEqual({});
+  });
+
+  it("follows the newest user session and honors an explicit focus without locking", async () => {
     const { brainDir, manager } = setup();
     writeTranscript(brainDir, USER_A, [USER_INPUT, planner({ created_at: OLDER })]);
     writeTranscript(brainDir, USER_B, [SYSTEM_MESSAGE, USER_INPUT, planner({ created_at: NEWER })]);
     writeTranscript(brainDir, SUBAGENT, [SYSTEM_MESSAGE, planner({ created_at: NEWEST })]);
     writeTranscript(brainDir, "no-turns", [USER_INPUT]);
 
-    const snapshot = manager.getSnapshot();
+    const snapshot = await manager.getSnapshot();
     expect(snapshot).toMatchObject({
       selectionMode: "latest",
       lockedConversationId: null,
@@ -55,33 +182,33 @@ describe("session manager", () => {
         { conversationId: USER_A },
       ],
     });
-    expect(manager.getSnapshot({ conversationId: SUBAGENT })).toMatchObject({
+    expect(await manager.getSnapshot({ conversationId: SUBAGENT })).toMatchObject({
       selectionMode: "latest",
       lockedConversationId: null,
       activeSession: { conversationId: SUBAGENT },
     });
-    expect(manager.getSnapshot({ conversationId: "missing" }).activeSession?.conversationId).toBe(
-      USER_B,
-    );
-    expect(manager.getSnapshot().activeSession?.conversationId).toBe(USER_B);
+    expect(
+      (await manager.getSnapshot({ conversationId: "missing" })).activeSession?.conversationId,
+    ).toBe(USER_B);
+    expect((await manager.getSnapshot()).activeSession?.conversationId).toBe(USER_B);
   });
 
-  it("falls back to subagents when needed and uses mtime to break tied turn timestamps", () => {
+  it("falls back to subagents when needed and uses mtime to break tied turn timestamps", async () => {
     const { brainDir, manager } = setup();
     const first = writeTranscript(brainDir, USER_A, [SYSTEM_MESSAGE, planner()]);
     const second = writeTranscript(brainDir, USER_B, [SYSTEM_MESSAGE, planner()]);
     utimesSync(first, new Date(OLDER), new Date(OLDER));
     utimesSync(second, new Date(NEWEST), new Date(NEWEST));
-    expect(manager.getSnapshot().activeSession?.conversationId).toBe(USER_B);
+    expect((await manager.getSnapshot()).activeSession?.conversationId).toBe(USER_B);
     writeTranscript(brainDir, "anonymous-user", [planner({ created_at: OLDER })]);
-    expect(manager.getSnapshot().activeSession).toMatchObject({
+    expect((await manager.getSnapshot()).activeSession).toMatchObject({
       conversationId: "anonymous-user",
       title: "Session anonymou",
       isSubagent: false,
     });
   });
 
-  it("keeps a lock across newer user and subagent writes and across manager restarts", () => {
+  it("keeps a lock across newer user and subagent writes and across manager restarts", async () => {
     const { options, brainDir, manager, dataDir } = setup();
     writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
     const background = writeTranscript(brainDir, USER_B, [
@@ -98,16 +225,16 @@ describe("session manager", () => {
       activeSession: { conversationId: USER_A },
     };
     expect(
-      manager.setPreferences({ lockedConversationId: USER_A, themeMode: "dark" }),
+      await manager.setPreferences({ lockedConversationId: USER_A, themeMode: "dark" }),
     ).toMatchObject(locked);
     appendFileSync(background, jsonLine(planner({ created_at: NEWER })));
-    expect(manager.getSnapshot({ conversationId: USER_B })).toMatchObject(locked);
+    expect(await manager.getSnapshot({ conversationId: USER_B })).toMatchObject(locked);
     appendFileSync(subagent, jsonLine(planner({ created_at: NEWEST })));
-    expect(manager.getSnapshot({ conversationId: SUBAGENT })).toMatchObject(locked);
+    expect(await manager.getSnapshot({ conversationId: SUBAGENT })).toMatchObject(locked);
 
     const restarted = new SessionManager(options);
-    expect(restarted.getSnapshot()).toMatchObject({ ...locked, themeMode: "dark" });
-    expect(restarted.setPreferences({ lockedConversationId: null })).toMatchObject({
+    expect(await restarted.getSnapshot()).toMatchObject({ ...locked, themeMode: "dark" });
+    expect(await restarted.setPreferences({ lockedConversationId: null })).toMatchObject({
       selectionMode: "latest",
       lockedConversationId: null,
       themeMode: "dark",
@@ -122,14 +249,14 @@ describe("session manager", () => {
     expect(readdirSync(dataDir)).toEqual(["state.json"]);
   });
 
-  it("retains a missing lock and clears the active fields until the session reappears", () => {
+  it("retains a missing lock and clears the active fields until the session reappears", async () => {
     const { root, brainDir, manager } = setup();
     writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
     writeTranscript(brainDir, USER_B, [USER_INPUT, planner({ created_at: NEWER })]);
-    manager.setPreferences({ lockedConversationId: USER_A });
+    await manager.setPreferences({ lockedConversationId: USER_A });
     const archived = join(root, "archived");
     renameSync(join(brainDir, USER_A), archived);
-    expect(manager.getSnapshot({ conversationId: USER_B })).toMatchObject({
+    expect(await manager.getSnapshot({ conversationId: USER_B })).toMatchObject({
       selectionMode: "locked",
       lockedConversationId: USER_A,
       activeSession: null,
@@ -143,14 +270,14 @@ describe("session manager", () => {
       warnings: [expect.stringMatching(/Locked session 11111111.*Unlock/)],
     });
     writeTranscript(brainDir, USER_A, [USER_INPUT, planner({ step_index: 99 })]);
-    expect(manager.getSnapshot()).toMatchObject({
+    expect(await manager.getSnapshot()).toMatchObject({
       activeSession: { conversationId: USER_A, turnCount: 1 },
       latestTurn: { stepIndex: 99, deltaKind: "initial" },
       warnings: [],
     });
   });
 
-  it("caps recent turns at 15 and includes an older locked session in the 30 summaries", () => {
+  it("caps recent turns at 15 and includes an older locked session in the 30 summaries", async () => {
     const { brainDir, manager } = setup();
     writeTranscript(brainDir, USER_A, [
       USER_INPUT,
@@ -159,11 +286,11 @@ describe("session manager", () => {
     for (let index = 0; index < 32; index += 1) {
       writeTranscript(brainDir, `newer-${index}`, [USER_INPUT, planner({ created_at: NEWER })]);
     }
-    const unlocked = manager.getSnapshot();
+    const unlocked = await manager.getSnapshot();
     expect(unlocked.sessions).toHaveLength(30);
     expect(unlocked.sessions.some((session) => session.conversationId === USER_A)).toBe(false);
 
-    const locked = manager.setPreferences({ lockedConversationId: USER_A });
+    const locked = await manager.setPreferences({ lockedConversationId: USER_A });
     expect(locked.sessions).toEqual([...unlocked.sessions.slice(0, 29), locked.activeSession]);
     expect(locked.recentTurns.map(({ stepIndex }) => stepIndex)).toEqual(
       Array.from({ length: 15 }, (_, step) => step + 4),
@@ -201,38 +328,78 @@ describe("session manager", () => {
     });
   });
 
-  it("loads legacy preferences and persists the new settings across restarts", () => {
+  it("sanitizes persisted aliases, preserves them in settings updates, and clears empty values", () => {
+    const dataDir = tempDirectory();
+    const statePath = join(dataDir, "state.json");
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        lockedConversationId: USER_A,
+        themeMode: "dark",
+        sessionAliases: {
+          [USER_A]: "  first  ",
+          [USER_B]: "z".repeat(100),
+          empty: "  ",
+          numeric: 12,
+          "": "invalid",
+          " ": "invalid",
+        },
+      }),
+    );
+    const store = new StateStore(dataDir);
+    expect(store.load().sessionAliases).toEqual({ [USER_A]: "first", [USER_B]: "z".repeat(80) });
+    store.setAlias("__proto__", "ordinary ID");
+    store.update({ themeMode: "light" });
+    store.setAlias(USER_A, " \n ");
+    store.setAlias("__proto__", null);
+    expect(new StateStore(dataDir).load()).toMatchObject({
+      themeMode: "light",
+      lockedConversationId: USER_A,
+      sessionAliases: { [USER_B]: "z".repeat(80) },
+    });
+    expect(JSON.parse(readFileSync(statePath, "utf8")).sessionAliases).toEqual({
+      [USER_B]: "z".repeat(80),
+    });
+  });
+
+  it("loads legacy preferences and persists the new settings across restarts", async () => {
     const { dataDir, manager, options } = setup();
     new StateStore(dataDir).update({ themeMode: "dark" });
     const legacy = { lockedConversationId: USER_A, themeMode: "dark", localeMode: "en" };
     writeFileSync(join(dataDir, "state.json"), JSON.stringify(legacy));
-    expect(manager.getSnapshot()).toMatchObject({ ...legacy, ...DEFAULT_SETTINGS });
+    expect(await manager.getSnapshot()).toMatchObject({ ...legacy, ...DEFAULT_SETTINGS });
 
     const updated = { warnThresholdPct: 44, dangerThresholdPct: 72, pollIntervalMs: 0 } as const;
-    expect(manager.setPreferences(updated)).toMatchObject({ ...legacy, ...updated });
-    expect(new SessionManager(options).getSnapshot()).toMatchObject({ ...legacy, ...updated });
-    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual({
+    expect(await manager.setPreferences(updated)).toMatchObject({ ...legacy, ...updated });
+    expect(await new SessionManager(options).getSnapshot()).toMatchObject({
       ...legacy,
       ...updated,
     });
+    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual({
+      ...legacy,
+      ...updated,
+      sessionAliases: {},
+    });
   });
 
-  it("preserves valid thresholds when a patch is invalid and falls back for invalid saved settings", () => {
+  it("preserves valid thresholds when a patch is invalid and falls back for invalid saved settings", async () => {
     const { dataDir, manager } = setup();
     const statePath = join(dataDir, "state.json");
     expect(
-      manager.setPreferences({ warnThresholdPct: 44.4, dangerThresholdPct: 72.6 }),
+      await manager.setPreferences({ warnThresholdPct: 44.4, dangerThresholdPct: 72.6 }),
     ).toMatchObject({
       warnThresholdPct: 44,
       dangerThresholdPct: 73,
     });
-    expect(manager.setPreferences({ warnThresholdPct: 73, pollIntervalMs: 5000 })).toMatchObject({
+    expect(
+      await manager.setPreferences({ warnThresholdPct: 73, pollIntervalMs: 5000 }),
+    ).toMatchObject({
       warnThresholdPct: 44,
       dangerThresholdPct: 73,
       pollIntervalMs: 5000,
     });
     expect(
-      manager.setPreferences({ warnThresholdPct: Number.NaN, dangerThresholdPct: 99 }),
+      await manager.setPreferences({ warnThresholdPct: Number.NaN, dangerThresholdPct: 99 }),
     ).toMatchObject({
       warnThresholdPct: 44,
       dangerThresholdPct: 73,
@@ -252,7 +419,7 @@ describe("session manager", () => {
     }
   });
 
-  it("recalculates every session summary with current thresholds and model limits", () => {
+  it("recalculates every session summary with current thresholds and model limits", async () => {
     const { brainDir, manager, options } = setup();
     const transcriptPath = writeTranscript(brainDir, USER_A, [
       planner({
@@ -271,7 +438,7 @@ describe("session manager", () => {
       }),
     ]);
 
-    expect(manager.getSnapshot()).toMatchObject({
+    expect(await manager.getSnapshot()).toMatchObject({
       version: "1.0.0",
       activeTranscriptPath: transcriptPath,
       handoffContext: { latestAssistantText: "Ready", recentFiles: ["src/app.ts"] },
@@ -283,7 +450,9 @@ describe("session manager", () => {
         { conversationId: USER_B, limitTokens: null, usagePct: null, alertLevel: "unknown" },
       ],
     });
-    expect(manager.setPreferences({ warnThresholdPct: 40, dangerThresholdPct: 55 })).toMatchObject({
+    expect(
+      await manager.setPreferences({ warnThresholdPct: 40, dangerThresholdPct: 55 }),
+    ).toMatchObject({
       activeSession: { alertLevel: "danger" },
       modelLimit: { alertLevel: "danger" },
     });
@@ -295,11 +464,47 @@ describe("session manager", () => {
         { conversationId: USER_B, limitTokens: 100_000, usagePct: 70, alertLevel: "danger" },
       ],
     };
-    expect(manager.setPreferences({ customModelLimits })).toMatchObject(expected);
-    expect(new SessionManager(options).getSnapshot()).toMatchObject(expected);
-    expect(manager.setPreferences({ customModelLimits: {} })).toMatchObject({
+    expect(await manager.setPreferences({ customModelLimits })).toMatchObject(expected);
+    expect(await new SessionManager(options).getSnapshot()).toMatchObject(expected);
+    expect(await manager.setPreferences({ customModelLimits: {} })).toMatchObject({
       customModelLimits: {},
       modelLimit: { source: "builtin", alertLevel: "danger" },
     });
+  });
+});
+
+describe("extractProjectName", () => {
+  it.each([
+    ["d:\\AI\\projects\\agy-context-pane\\src\\ui\\main.ts", "agy-context-pane"],
+    ["/home/alex/workspaces/example/package.json", "example"],
+    ["/home/alex/workspace/Case Matters/README", "Case Matters"],
+    ["/home/alex/repos/server/index.ts", "server"],
+    ["/src/backend/service.ts", "backend"],
+  ])("extracts %s", (path, project) => {
+    expect(extractProjectName([path])).toBe(project);
+  });
+
+  it("uses the deepest shared folder for paths outside known roots", () => {
+    expect(
+      extractProjectName([
+        "/home/alex/example/packages/core.ts",
+        "/home/alex/example/docs/setup.md",
+      ]),
+    ).toBe("example");
+    expect(extractProjectName(["C:/Users/Alex/left/a.ts", "C:/Users/Alex/right/b.ts"])).toBeNull();
+  });
+
+  it("ignores Antigravity artifacts, scratch paths, and file names without a project", () => {
+    const ignored = [
+      "C:/Users/Alex/.gemini/antigravity/brain/projects/generated/plan.md",
+      "C:/AI/brain/projects/child/result.md",
+      "C:/AI/browser_sandbox/workspaces/generated/result.html",
+      "/tmp/projects/disposable/a.ts",
+      "D:/TEMP/repos/debris/b.ts",
+      "src/app.ts",
+    ];
+    expect(extractProjectName(ignored)).toBeNull();
+    expect(extractProjectName([...ignored, "/workspaces/real/notes.md"])).toBe("real");
+    expect(extractProjectName([])).toBeNull();
   });
 });

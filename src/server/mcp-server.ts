@@ -105,12 +105,15 @@ export function createContextPaneServer(
           resourceUri: APP_RESOURCE_URI,
         },
         "com.google.antigravity/ui": {
-          entrypoints: [{ type: "aux_pane", title: "Context" }],
+          entrypoints: [
+            { type: "aux_pane", title: "Context" },
+            { type: "global", title: "Context Monitor" },
+          ],
         },
       },
     },
     async (args) => {
-      const snapshot = sessions.getSnapshot(args);
+      const snapshot = await sessions.getSnapshot(args);
       return {
         content: [{ type: "text", text: summarize(snapshot) }],
         structuredContent: { ...snapshot },
@@ -136,7 +139,7 @@ export function createContextPaneServer(
     },
     async (args) => ({
       content: [{ type: "text", text: "Snapshot refreshed." }],
-      structuredContent: { ...sessions.getSnapshot(args) },
+      structuredContent: { ...(await sessions.getSnapshot(args)) },
     }),
   );
 
@@ -166,8 +169,36 @@ export function createContextPaneServer(
     },
     async (args) => ({
       content: [{ type: "text", text: "Preferences updated." }],
-      structuredContent: { ...sessions.setPreferences(args) },
+      structuredContent: { ...(await sessions.setPreferences(args)) },
     }),
+  );
+
+  registerAppTool(
+    server,
+    "rename_conversation",
+    {
+      title: "Rename Conversation",
+      description:
+        "Rename an Antigravity conversation or save a local alias. An empty title clears the local alias.",
+      inputSchema: {
+        conversationId: z.string().min(1),
+        title: z.string().max(120),
+      },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async ({ conversationId, title }) => {
+      const { snapshot, renamedVia } = await sessions.renameConversation(conversationId, title);
+      const message =
+        renamedVia === "api"
+          ? "Conversation renamed."
+          : title.trim()
+            ? "Local alias saved."
+            : "Local alias cleared.";
+      return {
+        content: [{ type: "text", text: message }],
+        structuredContent: { ...snapshot, renamedVia },
+      };
+    },
   );
 
   return server;

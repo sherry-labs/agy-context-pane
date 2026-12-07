@@ -7,13 +7,14 @@ import type {
   SessionSummary,
   TurnRecord,
 } from "../shared/types.js";
+import { ConversationApiClient, type ConversationApiMeta } from "./conversation-api.js";
 import {
   computeModelLimitInfo,
   DEFAULT_MODEL_LIMITS,
   loadModelLimits,
   saveModelLimits,
 } from "./model-limits.js";
-import { type PanePreferences, StateStore } from "./state-store.js";
+import { normalizeSessionAlias, type PanePreferences, StateStore } from "./state-store.js";
 import { IncrementalTranscriptReader } from "./transcript-reader.js";
 
 export const APP_VERSION = "1.0.0";
@@ -24,6 +25,7 @@ export interface SessionManagerOptions {
   dataDir: string;
   brainDir: string;
   modelLimitsPath?: string;
+  conversationApi?: ConversationApiClient;
 }
 
 interface SnapshotOptions {
@@ -43,16 +45,20 @@ interface DiscoveredSession {
 
 export class SessionManager {
   private readonly stateStore: StateStore;
+  private readonly conversationApi: ConversationApiClient;
   private readonly readers = new Map<string, IncrementalTranscriptReader>();
 
   constructor(private readonly options: SessionManagerOptions) {
     this.stateStore = new StateStore(options.dataDir);
+    this.conversationApi = options.conversationApi ?? new ConversationApiClient();
   }
 
-  setPreferences({
+  async setPreferences({
     customModelLimits,
     ...preferences
-  }: Partial<PanePreferences> & { customModelLimits?: Record<string, number> }): ContextSnapshot {
+  }: Partial<Omit<PanePreferences, "sessionAliases">> & {
+    customModelLimits?: Record<string, number>;
+  }): Promise<ContextSnapshot> {
     if (customModelLimits !== undefined) {
       saveModelLimits(this.options.dataDir, customModelLimits, this.options.modelLimitsPath);
     }
@@ -60,9 +66,38 @@ export class SessionManager {
     return this.getSnapshot();
   }
 
-  getSnapshot(options: SnapshotOptions = {}): ContextSnapshot {
-    const preferences = this.stateStore.load();
-    const { lockedConversationId, warnThresholdPct, dangerThresholdPct } = preferences;
+  async renameConversation(
+    conversationId: string,
+    rawTitle: string,
+  ): Promise<{ snapshot: ContextSnapshot; renamedVia: "api" | "alias" }> {
+    const title = normalizeSessionAlias(rawTitle);
+    if (
+      title &&
+      this.conversationApi.isConfigured() &&
+      (await this.conversationApi.renameConversation(conversationId, title))
+    ) {
+      this.stateStore.setAlias(conversationId, null);
+      return { snapshot: await this.getSnapshot({ forceRefresh: true }), renamedVia: "api" };
+    }
+
+    this.stateStore.setAlias(conversationId, title);
+    return { snapshot: await this.getSnapshot(), renamedVia: "alias" };
+  }
+
+  async getSnapshot(options: SnapshotOptions = {}): Promise<ContextSnapshot> {
+    let conversations = this.conversationApi.isConfigured()
+      ? await this.conversationApi.listConversations(options.forceRefresh)
+      : null;
+    let preferences = this.stateStore.load();
+    const lockedId = preferences.lockedConversationId;
+    if (conversations && lockedId && !conversations.has(lockedId)) {
+      const locked = await this.conversationApi.getConversation(lockedId);
+      if (locked) conversations = new Map(conversations).set(lockedId, locked);
+      preferences = this.stateStore.load();
+    }
+
+    const { lockedConversationId, warnThresholdPct, dangerThresholdPct, sessionAliases } =
+      preferences;
     const thresholds = { warnPct: warnThresholdPct, dangerPct: dangerThresholdPct };
     const customModelLimits = loadModelLimits(this.options.dataDir, this.options.modelLimitsPath);
     const warnings: string[] = [];
@@ -71,6 +106,8 @@ export class SessionManager {
       warnings,
       customModelLimits,
       thresholds,
+      conversations,
+      sessionAliases,
     );
     const selectionMode = lockedConversationId === null ? "latest" : "locked";
     let active: DiscoveredSession | undefined;
@@ -111,6 +148,7 @@ export class SessionManager {
         : null,
       customModelLimits,
       builtinModelLimits: { ...DEFAULT_MODEL_LIMITS },
+      conversationApiAvailable: conversations !== null,
       sessions,
       brainDir: this.options.brainDir,
       warnings,
@@ -122,6 +160,8 @@ export class SessionManager {
     warnings: string[],
     customModelLimits: Readonly<Record<string, number>>,
     thresholds: AlertThresholds,
+    conversations: ReadonlyMap<string, ConversationApiMeta> | null,
+    sessionAliases: Readonly<Record<string, string>>,
   ): DiscoveredSession[] {
     let directories: string[];
     try {
@@ -160,7 +200,18 @@ export class SessionManager {
         const latestTurn = state?.turns.at(-1);
         if (!state || !latestTurn) continue;
         const shortId = conversationId.slice(0, 8);
-        const isSubagent = !state.hasUserInput && state.sawSystemMessage;
+        const meta = conversations?.get(conversationId);
+        const isSubagent =
+          Boolean(meta?.parentConversationId) || (!state.hasUserInput && state.sawSystemMessage);
+        const apiTitle = meta?.title || meta?.summary;
+        const alias = Object.hasOwn(sessionAliases, conversationId)
+          ? sessionAliases[conversationId]
+          : undefined;
+        const { projectName, firstUserTitle } = state;
+        const transcriptTitle =
+          projectName && firstUserTitle
+            ? `[${projectName}] ${firstUserTitle}`
+            : (firstUserTitle ?? `${isSubagent ? "Subagent" : "Session"} ${shortId}`);
         const lastUpdatedAt = latestTurn.createdAt;
         const timestamp = Date.parse(lastUpdatedAt);
         const modelLimit = computeModelLimitInfo(
@@ -174,7 +225,9 @@ export class SessionManager {
           summary: {
             conversationId,
             shortId,
-            title: state.firstUserTitle ?? `${isSubagent ? "Subagent" : "Session"} ${shortId}`,
+            title: apiTitle || alias || transcriptTitle,
+            titleSource: apiTitle ? "api" : alias ? "alias" : "transcript",
+            projectName,
             isSubagent,
             lastUpdatedAt,
             lastModel: latestTurn.model,

@@ -2,8 +2,16 @@ import {
   App,
   applyDocumentTheme,
   applyHostStyleVariables,
+  type McpUiHostCapabilities,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
+import { z } from "zod";
+import {
+  buildHandoffSummaryRequest,
+  buildLeanModeContextText,
+  buildNewChatHandoffPrompt,
+  formatMarkdownReport,
+} from "../shared/report.js";
 import type {
   ContextSnapshot,
   LocaleMode,
@@ -15,10 +23,13 @@ import type {
 import { LOCALE_DICTIONARIES, type LocaleStrings, resolveLocale } from "./locales.js";
 import { renderTrendSvg } from "./trend-svg.js";
 
+const TOGGLE_AUX_PANE_RESULT = z.object({ isError: z.boolean().optional() }).passthrough();
+
 const app = new App({ name: "agy-context-pane", version: "1.0.0" }, {});
 
 let hostTheme: "light" | "dark" = "light";
 let hostLocale: string | undefined;
+let hostCaps: McpUiHostCapabilities | undefined;
 let themeMode: ThemeMode = "auto";
 let localeMode: LocaleMode = "auto";
 let pollIntervalMs: PollIntervalMs = 3000;
@@ -30,11 +41,19 @@ let prefSeq = 0;
 let timelineExpanded = false;
 let inspectedTurnIndex: number | null = null;
 let settingsOpen = false;
+let renameOpen = false;
+let rescueManualOverride: boolean | null = null;
+let leanModeAttached = false;
+let viewMode: "detail" | "overview" = "detail";
+let showOverviewSubagents = false;
 let feedbackTimerId: number | null = null;
+let toastTimerId: number | null = null;
 
 const el = {
   statusDot: document.getElementById("status-dot") as HTMLSpanElement,
   appTitle: document.getElementById("app-title") as HTMLSpanElement,
+  backOverviewBtn: document.getElementById("back-overview-btn") as HTMLButtonElement,
+  toastBar: document.getElementById("toast-bar") as HTMLElement,
   settingsBtn: document.getElementById("settings-btn") as HTMLButtonElement,
   settingsDrawer: document.getElementById("settings-drawer") as HTMLElement,
   settingsTitle: document.getElementById("settings-title") as HTMLElement,
@@ -51,8 +70,23 @@ const el = {
   limitModelInput: document.getElementById("limit-model-input") as HTMLInputElement,
   limitTokensInput: document.getElementById("limit-tokens-input") as HTMLInputElement,
   addLimitBtn: document.getElementById("add-limit-btn") as HTMLButtonElement,
+  overviewView: document.getElementById("overview-view") as HTMLElement,
+  overviewTitle: document.getElementById("overview-title") as HTMLElement,
+  overviewSubagentToggle: document.getElementById("overview-subagent-toggle") as HTMLInputElement,
+  overviewSubagentLabel: document.getElementById("overview-subagent-label") as HTMLElement,
+  overviewRefreshBtn: document.getElementById("overview-refresh-btn") as HTMLButtonElement,
+  overviewGrid: document.getElementById("overview-grid") as HTMLElement,
+  overviewEmpty: document.getElementById("overview-empty") as HTMLElement,
+  overviewEmptyText: document.getElementById("overview-empty-text") as HTMLElement,
+  detailView: document.getElementById("detail-view") as HTMLElement,
   sessionSelect: document.getElementById("session-select") as HTMLSelectElement,
+  renameBtn: document.getElementById("rename-btn") as HTMLButtonElement,
+  renameRow: document.getElementById("rename-row") as HTMLElement,
+  renameInput: document.getElementById("rename-input") as HTMLInputElement,
+  renameSaveBtn: document.getElementById("rename-save-btn") as HTMLButtonElement,
+  renameCancelBtn: document.getElementById("rename-cancel-btn") as HTMLButtonElement,
   modeBadge: document.getElementById("mode-badge") as HTMLSpanElement,
+  overviewBtn: document.getElementById("overview-btn") as HTMLButtonElement,
   lockBtn: document.getElementById("lock-btn") as HTMLButtonElement,
   refreshBtn: document.getElementById("refresh-btn") as HTMLButtonElement,
   warningBanner: document.getElementById("warning-banner") as HTMLElement,
@@ -72,6 +106,16 @@ const el = {
   progressFill: document.getElementById("progress-fill") as HTMLElement,
   unknownLimitNote: document.getElementById("unknown-limit-note") as HTMLElement,
   compactBanner: document.getElementById("compact-banner") as HTMLElement,
+  rescueCard: document.getElementById("rescue-card") as HTMLElement,
+  rescueTitle: document.getElementById("rescue-title") as HTMLElement,
+  rescueToggleBtn: document.getElementById("rescue-toggle-btn") as HTMLButtonElement,
+  rescueActions: document.getElementById("rescue-actions") as HTMLElement,
+  actHandoff: document.getElementById("act-handoff") as HTMLButtonElement,
+  actNewChat: document.getElementById("act-new-chat") as HTMLButtonElement,
+  actLean: document.getElementById("act-lean") as HTMLButtonElement,
+  actCompact: document.getElementById("act-compact") as HTMLButtonElement,
+  actOpenLog: document.getElementById("act-open-log") as HTMLButtonElement,
+  actCopyReport: document.getElementById("act-copy-report") as HTMLButtonElement,
   cacheLabel: document.getElementById("cache-label") as HTMLElement,
   cachePctVal: document.getElementById("cache-pct-val") as HTMLElement,
   cacheSub: document.getElementById("cache-sub") as HTMLElement,
@@ -105,8 +149,24 @@ const themeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".t
 const localeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".locale-btn"));
 const pollButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".poll-btn"));
 
+function currentLocale(): "en" | "zh-CN" {
+  return resolveLocale(localeMode, hostLocale);
+}
+
 function strings(): LocaleStrings {
-  return LOCALE_DICTIONARIES[resolveLocale(localeMode, hostLocale)];
+  return LOCALE_DICTIONARIES[currentLocale()];
+}
+
+function hasMessageCap(): boolean {
+  return Boolean(hostCaps?.message);
+}
+
+function hasContextCap(): boolean {
+  return Boolean(hostCaps?.updateModelContext);
+}
+
+function isGlobalSurface(): boolean {
+  return bridgeConnected && !hasMessageCap() && !hasContextCap();
 }
 
 function fmtNum(n: number): string {
@@ -126,6 +186,57 @@ function fmtTime(iso: string): string {
   return date.toTimeString().slice(0, 8);
 }
 
+function toFileUri(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const prefixed = normalized.startsWith("/") ? normalized : `/${normalized}`;
+  return `file://${encodeURI(prefixed)}`;
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below when iframe Permissions-Policy blocks async Clipboard API.
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "true");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function showToast(message: string, isError = false): void {
+  el.toastBar.textContent = message;
+  el.toastBar.classList.toggle("error", isError);
+  el.toastBar.classList.remove("hidden");
+  if (toastTimerId !== null) window.clearTimeout(toastTimerId);
+  toastTimerId = window.setTimeout(() => {
+    el.toastBar.classList.add("hidden");
+  }, 3200);
+}
+
+function showSettingsFeedback(message: string, isError = false): void {
+  el.settingsFeedback.textContent = message;
+  el.settingsFeedback.classList.toggle("error", isError);
+  el.settingsFeedback.classList.remove("hidden");
+  if (feedbackTimerId !== null) window.clearTimeout(feedbackTimerId);
+  feedbackTimerId = window.setTimeout(() => {
+    el.settingsFeedback.classList.add("hidden");
+  }, 2400);
+}
+
 function flagLabel(flag: TurnFlag, s: LocaleStrings): string {
   switch (flag) {
     case "spike":
@@ -139,16 +250,6 @@ function flagLabel(flag: TurnFlag, s: LocaleStrings): string {
     case "error":
       return s.flagError;
   }
-}
-
-function showSettingsFeedback(message: string, isError = false): void {
-  el.settingsFeedback.textContent = message;
-  el.settingsFeedback.classList.toggle("error", isError);
-  el.settingsFeedback.classList.remove("hidden");
-  if (feedbackTimerId !== null) window.clearTimeout(feedbackTimerId);
-  feedbackTimerId = window.setTimeout(() => {
-    el.settingsFeedback.classList.add("hidden");
-  }, 2400);
 }
 
 function syncPollingTimer(): void {
@@ -180,10 +281,11 @@ function applyEffectiveTheme(): void {
 }
 
 function applyEffectiveLocale(): void {
-  const resolved = resolveLocale(localeMode, hostLocale);
+  const resolved = currentLocale();
   document.documentElement.lang = resolved;
   const s = LOCALE_DICTIONARIES[resolved];
   el.appTitle.textContent = s.appTitle;
+  el.backOverviewBtn.textContent = s.backToOverview;
   el.settingsBtn.title = s.settingsBtnTitle;
   el.settingsTitle.textContent = s.settingsTitle;
   el.settingsThresholdsLabel.textContent = s.settingsThresholds;
@@ -195,9 +297,23 @@ function applyEffectiveLocale(): void {
   el.limitModelInput.placeholder = s.settingsModelPlaceholder;
   el.limitTokensInput.placeholder = s.settingsLimitPlaceholder;
   el.addLimitBtn.textContent = s.settingsAddBtn;
+  el.overviewTitle.textContent = s.overviewTitle;
+  el.overviewSubagentLabel.textContent = s.overviewShowSubagents;
+  el.overviewEmptyText.textContent = s.overviewEmpty;
+  el.overviewBtn.textContent = s.overviewBtn;
+  el.renameBtn.title = s.renameBtnTitle;
+  el.renameSaveBtn.textContent = s.renameSave;
+  el.renameCancelBtn.textContent = s.renameCancel;
   el.totalInputLabel.textContent = s.totalInputLabel;
   el.cacheLabel.textContent = s.cacheReadLabel;
   el.deltaLabel.textContent = s.deltaLabel;
+  el.rescueTitle.textContent = s.rescueTitle;
+  el.actHandoff.textContent = s.rescueHandoff;
+  el.actNewChat.textContent = s.rescueNewChat;
+  el.actLean.textContent = leanModeAttached ? s.rescueLeanOff : s.rescueLeanOn;
+  el.actCompact.textContent = s.rescueCompact;
+  el.actOpenLog.textContent = s.rescueOpenLog;
+  el.actCopyReport.textContent = s.rescueCopyReport;
   el.trendTitle.textContent = s.trendTitle;
   el.timelineToggleBtn.textContent = timelineExpanded ? s.timelineToggleHide : s.timelineToggleShow;
   el.ledgerTitle.textContent = s.ledgerTitle;
@@ -212,6 +328,7 @@ function applyEffectiveLocale(): void {
   el.compactBanner.textContent = s.compactAdvice;
   el.warningUnlockBtn.textContent = s.unlockAction;
   el.refreshBtn.title = s.refreshAction;
+  el.overviewRefreshBtn.title = s.refreshAction;
 
   for (const btn of themeButtons) {
     if (btn.dataset.theme === "auto") btn.textContent = s.themeAuto;
@@ -244,6 +361,104 @@ function handleHostContext(ctx: McpUiHostContext | undefined): void {
   if (latestSnapshot) renderSnapshot(latestSnapshot);
 }
 
+function renderViewChrome(): void {
+  const inOverview = viewMode === "overview";
+  el.overviewView.classList.toggle("hidden", !inOverview);
+  el.detailView.classList.toggle("hidden", inOverview);
+  el.backOverviewBtn.classList.toggle("hidden", inOverview || !isGlobalSurface());
+}
+
+function renderOverview(snapshot: ContextSnapshot, s: LocaleStrings): void {
+  const list = snapshot.sessions.filter((item) => showOverviewSubagents || !item.isSubagent);
+  el.overviewGrid.replaceChildren();
+  el.overviewEmpty.classList.toggle("hidden", list.length > 0);
+  if (list.length === 0) return;
+
+  for (const item of list) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "ov-card";
+    card.addEventListener("click", () => {
+      viewMode = "detail";
+      renderViewChrome();
+      void updatePreferences({ lockedConversationId: item.conversationId });
+    });
+
+    const top = document.createElement("div");
+    top.className = "ov-card-top";
+    const titleWrap = document.createElement("span");
+    titleWrap.className = "ov-title";
+    titleWrap.textContent = `${item.isSubagent ? `${s.subagentTag} ` : ""}${item.title}`;
+    titleWrap.title = item.title;
+    const dot = document.createElement("span");
+    dot.className = `brand-dot ${item.alertLevel}`;
+    top.append(titleWrap, dot);
+
+    const meta = document.createElement("div");
+    meta.className = "ov-meta";
+    const model = document.createElement("span");
+    model.textContent = item.lastModel ?? "-";
+    const usage = document.createElement("span");
+    const tokensText =
+      item.lastTotalInputTokens !== null ? fmtCompact(item.lastTotalInputTokens) : "-";
+    usage.textContent =
+      item.usagePct !== null ? `${tokensText} (${item.usagePct.toFixed(1)}%)` : tokensText;
+    meta.append(model, usage);
+
+    card.append(top, meta);
+
+    if (item.usagePct !== null) {
+      const track = document.createElement("div");
+      track.className = "progress-track";
+      const fill = document.createElement("div");
+      fill.className = `progress-fill ${item.alertLevel}`;
+      fill.style.width = `${Math.min(100, Math.max(0, item.usagePct))}%`;
+      track.append(fill);
+      card.append(track);
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "ov-meta";
+    const turns = document.createElement("span");
+    turns.textContent = `${item.turnCount} ${s.turnsUnit}${item.hasCompaction ? " · /compact" : ""}`;
+    const time = document.createElement("span");
+    time.textContent = fmtTime(item.lastUpdatedAt) || item.shortId;
+    foot.append(turns, time);
+    card.append(foot);
+
+    el.overviewGrid.append(card);
+  }
+}
+
+function renderRescueBar(snapshot: ContextSnapshot, s: LocaleStrings): void {
+  const level = snapshot.modelLimit?.alertLevel ?? "unknown";
+  const cacheDrop = snapshot.latestTurn?.flags.includes("cache_drop") ?? false;
+  const urgent = level === "warn" || level === "danger" || cacheDrop;
+  const expanded = rescueManualOverride ?? urgent;
+
+  el.rescueCard.classList.toggle(
+    "alert-warn",
+    level === "warn" || (cacheDrop && level !== "danger"),
+  );
+  el.rescueCard.classList.toggle("alert-danger", level === "danger");
+  el.rescueActions.classList.toggle("hidden", !expanded);
+  el.rescueToggleBtn.textContent = expanded ? s.rescueToggleHide : s.rescueToggleShow;
+
+  const canMsg = hasMessageCap();
+  const canCtx = hasContextCap();
+  el.actHandoff.classList.toggle("hidden", !canMsg);
+  el.actNewChat.classList.toggle("hidden", !canMsg);
+  el.actLean.classList.toggle("hidden", !canCtx);
+  el.actOpenLog.classList.toggle("hidden", !snapshot.activeTranscriptPath);
+
+  const urgentClass = level === "danger" ? "highlight-danger" : urgent ? "highlight-warn" : "";
+  el.actHandoff.className = `rescue-btn${canMsg ? "" : " hidden"}${urgentClass ? ` ${urgentClass}` : ""}`;
+  el.actNewChat.className = `rescue-btn${canMsg ? "" : " hidden"}${level === "danger" ? " highlight-danger" : ""}`;
+  el.actLean.className = `rescue-btn${canCtx ? "" : " hidden"}${leanModeAttached ? " active-pill" : urgent ? " highlight-warn" : ""}`;
+  el.actLean.textContent = leanModeAttached ? s.rescueLeanOff : s.rescueLeanOn;
+  el.actCompact.className = `rescue-btn${level === "danger" ? " highlight-danger" : ""}`;
+}
+
 function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): void {
   const select = el.sessionSelect;
   select.replaceChildren();
@@ -253,9 +468,11 @@ function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): voi
     opt.textContent = s.noSessionsOption;
     select.append(opt);
     select.disabled = true;
+    el.renameBtn.disabled = true;
     return;
   }
   select.disabled = false;
+  el.renameBtn.disabled = !snapshot.activeSession;
   for (const session of snapshot.sessions) {
     const opt = document.createElement("option");
     opt.value = session.conversationId;
@@ -267,6 +484,9 @@ function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): voi
   if (activeId) {
     select.value = activeId;
   }
+  el.renameInput.placeholder = snapshot.conversationApiAvailable
+    ? s.renamePlaceholderApi
+    : s.renamePlaceholderAlias;
 }
 
 function renderSettingsControls(snapshot: ContextSnapshot, s: LocaleStrings): void {
@@ -477,9 +697,11 @@ function renderSnapshot(snapshot: ContextSnapshot): void {
 
   applyEffectiveTheme();
   applyEffectiveLocale();
+  renderViewChrome();
 
   const s = strings();
   renderSettingsControls(snapshot, s);
+  renderOverview(snapshot, s);
 
   const isLocked = snapshot.selectionMode === "locked";
   el.modeBadge.textContent = isLocked ? s.modeLocked : s.modeLatest;
@@ -542,6 +764,8 @@ function renderSnapshot(snapshot: ContextSnapshot): void {
     el.compactBanner.classList.add("hidden");
   }
 
+  renderRescueBar(snapshot, s);
+
   el.cachePctVal.textContent = `${turn.cacheRatioPct.toFixed(1)}%`;
   el.cacheSub.textContent = `${fmtCompact(turn.cacheReadTokens)} · +${fmtCompact(turn.inputTokens)} ${s.uncachedShort}`;
   el.cacheSub.title = `${fmtNum(turn.cacheReadTokens)} cache · +${fmtNum(turn.inputTokens)} ${s.uncachedShort} · ${fmtNum(turn.outputTokens)} ${s.outputShort}`;
@@ -581,6 +805,7 @@ async function refreshSnapshot(forceRefresh = false): Promise<void> {
   const startedSeq = prefSeq;
   pollInFlight = true;
   el.refreshBtn.classList.add("busy");
+  el.overviewRefreshBtn.classList.add("busy");
   try {
     const res = await app.callServerTool({
       name: "get_context_snapshot",
@@ -595,6 +820,7 @@ async function refreshSnapshot(forceRefresh = false): Promise<void> {
   } finally {
     pollInFlight = false;
     el.refreshBtn.classList.remove("busy");
+    el.overviewRefreshBtn.classList.remove("busy");
   }
 }
 
@@ -624,6 +850,32 @@ async function updatePreferences(
     }
   } catch {
     // Ignore if running outside host bridge.
+  }
+}
+
+async function submitRename(): Promise<void> {
+  if (!bridgeConnected || !latestSnapshot?.activeSession) return;
+  const conversationId = latestSnapshot.activeSession.conversationId;
+  const title = el.renameInput.value.trim();
+  const seq = ++prefSeq;
+  try {
+    const res = await app.callServerTool({
+      name: "rename_conversation",
+      arguments: { conversationId, title },
+    });
+    const payload = res.structuredContent as
+      | (ContextSnapshot & { renamedVia?: "api" | "alias" })
+      | undefined;
+    if (payload && seq === prefSeq) {
+      renameOpen = false;
+      el.renameRow.classList.add("hidden");
+      renderSnapshot(payload);
+      showToast(
+        payload.renamedVia === "api" ? strings().renameSavedApi : strings().renameSavedAlias,
+      );
+    }
+  } catch {
+    showToast(strings().toastActionFailed, true);
   }
 }
 
@@ -669,6 +921,160 @@ el.addLimitBtn.addEventListener("click", () => {
   el.limitModelInput.value = "";
   el.limitTokensInput.value = "";
   void updatePreferences({ customModelLimits: next }, true);
+});
+
+el.overviewBtn.addEventListener("click", () => {
+  viewMode = "overview";
+  renderViewChrome();
+  if (latestSnapshot) renderOverview(latestSnapshot, strings());
+});
+
+el.backOverviewBtn.addEventListener("click", () => {
+  viewMode = "overview";
+  renderViewChrome();
+  if (latestSnapshot) renderOverview(latestSnapshot, strings());
+});
+
+el.overviewSubagentToggle.addEventListener("change", () => {
+  showOverviewSubagents = el.overviewSubagentToggle.checked;
+  if (latestSnapshot) renderOverview(latestSnapshot, strings());
+});
+
+el.overviewRefreshBtn.addEventListener("click", () => {
+  void refreshSnapshot(true);
+});
+
+el.renameBtn.addEventListener("click", () => {
+  if (!latestSnapshot?.activeSession) return;
+  renameOpen = !renameOpen;
+  el.renameRow.classList.toggle("hidden", !renameOpen);
+  if (renameOpen) {
+    el.renameInput.value = latestSnapshot.activeSession.title;
+    el.renameInput.focus();
+    el.renameInput.select();
+  }
+});
+
+el.renameCancelBtn.addEventListener("click", () => {
+  renameOpen = false;
+  el.renameRow.classList.add("hidden");
+});
+
+el.renameSaveBtn.addEventListener("click", () => {
+  void submitRename();
+});
+
+el.renameInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void submitRename();
+  } else if (event.key === "Escape") {
+    renameOpen = false;
+    el.renameRow.classList.add("hidden");
+  }
+});
+
+el.rescueToggleBtn.addEventListener("click", () => {
+  const level = latestSnapshot?.modelLimit?.alertLevel ?? "unknown";
+  const cacheDrop = latestSnapshot?.latestTurn?.flags.includes("cache_drop") ?? false;
+  const currentlyExpanded =
+    rescueManualOverride ?? (level === "warn" || level === "danger" || cacheDrop);
+  rescueManualOverride = !currentlyExpanded;
+  if (latestSnapshot) renderRescueBar(latestSnapshot, strings());
+});
+
+el.actHandoff.addEventListener("click", async () => {
+  if (!hasMessageCap()) return;
+  try {
+    const res = await app.sendMessage({
+      role: "user",
+      content: [{ type: "text", text: buildHandoffSummaryRequest(currentLocale()) }],
+    });
+    if (res.isError) {
+      showToast(strings().toastActionFailed, true);
+    } else {
+      showToast(strings().toastHandoffSent);
+    }
+  } catch {
+    showToast(strings().toastActionFailed, true);
+  }
+});
+
+el.actNewChat.addEventListener("click", async () => {
+  if (!hasMessageCap() || !latestSnapshot) return;
+  try {
+    const params = {
+      role: "user" as const,
+      content: [
+        { type: "text" as const, text: buildNewChatHandoffPrompt(latestSnapshot, currentLocale()) },
+      ],
+      _meta: { "com.google.antigravity/message": { target: "new" } },
+    };
+    const res = await app.sendMessage(params as Parameters<App["sendMessage"]>[0]);
+    if (res.isError) {
+      showToast(strings().toastActionFailed, true);
+    } else {
+      showToast(strings().toastNewChatStarted);
+    }
+  } catch {
+    showToast(strings().toastActionFailed, true);
+  }
+});
+
+el.actLean.addEventListener("click", async () => {
+  if (!hasContextCap() || !latestSnapshot) return;
+  try {
+    if (leanModeAttached) {
+      await app.updateModelContext({ content: [] });
+      leanModeAttached = false;
+      showToast(strings().toastLeanCleared);
+    } else {
+      await app.updateModelContext({
+        content: [
+          { type: "text", text: buildLeanModeContextText(latestSnapshot, currentLocale()) },
+        ],
+      });
+      leanModeAttached = true;
+      showToast(strings().toastLeanAttached);
+    }
+    renderRescueBar(latestSnapshot, strings());
+  } catch {
+    showToast(strings().toastActionFailed, true);
+  }
+});
+
+el.actCompact.addEventListener("click", async () => {
+  // Slash commands are composer-only shortcuts (app.sendMessage sends plain text),
+  // so copy /compact safely without wasting a turn.
+  const ok = await copyToClipboard("/compact");
+  showToast(ok ? strings().toastCompactCopied : strings().toastActionFailed, !ok);
+});
+
+el.actOpenLog.addEventListener("click", async () => {
+  const path = latestSnapshot?.activeTranscriptPath;
+  if (!path) return;
+  try {
+    const req = {
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: toFileUri(path) },
+    } as unknown as Parameters<App["request"]>[0];
+    const res = await app.request(req, TOGGLE_AUX_PANE_RESULT);
+    if (!res.isError) {
+      showToast(strings().toastLogOpened);
+      return;
+    }
+  } catch {
+    // Fallback to copying file path when toggle-aux-pane is unavailable (-32601 or global view).
+  }
+  const ok = await copyToClipboard(path);
+  showToast(ok ? strings().toastLogPathCopied : strings().toastActionFailed, !ok);
+});
+
+el.actCopyReport.addEventListener("click", async () => {
+  if (!latestSnapshot) return;
+  const report = formatMarkdownReport(latestSnapshot, currentLocale());
+  const ok = await copyToClipboard(report);
+  showToast(ok ? strings().toastReportCopied : strings().toastActionFailed, !ok);
 });
 
 el.timelineToggleBtn.addEventListener("click", () => {
@@ -759,6 +1165,11 @@ async function bootstrap(): Promise<void> {
   try {
     await app.connect();
     bridgeConnected = true;
+    hostCaps = app.getHostCapabilities();
+    if (isGlobalSurface()) {
+      viewMode = "overview";
+    }
+    renderViewChrome();
     handleHostContext(app.getHostContext());
     if (!latestSnapshot) {
       await refreshSnapshot(false);
