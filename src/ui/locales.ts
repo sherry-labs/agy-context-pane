@@ -65,6 +65,7 @@ export interface LocaleStrings {
   toastNewChatStarted: string;
   toastLeanAttached: string;
   toastLeanCleared: string;
+  toastCompactSent: string;
   toastCompactCopied: string;
   toastLogOpened: string;
   toastLogPathCopied: string;
@@ -154,13 +155,14 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     rescueNewChat: "New Chat + Handoff",
     rescueLeanOn: "Lean Next Turn",
     rescueLeanOff: "Lean ON · Clear",
-    rescueCompact: "Copy /compact",
+    rescueCompact: "Compact Context",
     rescueOpenLog: "Open Log",
     rescueCopyReport: "Copy Report",
     toastHandoffSent: "Handoff request sent to chat",
     toastNewChatStarted: "Started new chat with handoff",
     toastLeanAttached: "Lean-mode pill attached to next message",
     toastLeanCleared: "Cleared lean-mode pill",
+    toastCompactSent: "Sent /compact to chat",
     toastCompactCopied: "Copied /compact — paste (Ctrl+V) & press Enter",
     toastLogOpened: "Opened transcript.jsonl in side pane",
     toastLogPathCopied: "Copied transcript path to clipboard",
@@ -248,13 +250,14 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     rescueNewChat: "带摘要开新对话",
     rescueLeanOn: "下一句省流模式",
     rescueLeanOff: "省流已挂载 · 取消",
-    rescueCompact: "复制 /compact",
+    rescueCompact: "一键压缩上下文",
     rescueOpenLog: "打开日志",
     rescueCopyReport: "复制报告",
     toastHandoffSent: "已向当前对话发送交接摘要请求",
     toastNewChatStarted: "已在同项目拉起带摘要的新对话",
     toastLeanAttached: "已为下一句挂载省流提醒胶囊",
     toastLeanCleared: "已取消省流提醒胶囊",
+    toastCompactSent: "已发送 /compact 压缩指令",
     toastCompactCopied: "已复制 /compact — 在输入框按 Ctrl+V 回车即可压缩",
     toastLogOpened: "已在侧栏打开 transcript.jsonl",
     toastLogPathCopied: "已复制 transcript.jsonl 路径",

@@ -42,7 +42,7 @@ let timelineExpanded = false;
 let inspectedTurnIndex: number | null = null;
 let settingsOpen = false;
 let renameOpen = false;
-let rescueManualOverride: boolean | null = null;
+let rescueExpanded = true;
 let leanModeAttached = false;
 let viewMode: "detail" | "overview" = "detail";
 let showOverviewSubagents = false;
@@ -434,15 +434,14 @@ function renderRescueBar(snapshot: ContextSnapshot, s: LocaleStrings): void {
   const level = snapshot.modelLimit?.alertLevel ?? "unknown";
   const cacheDrop = snapshot.latestTurn?.flags.includes("cache_drop") ?? false;
   const urgent = level === "warn" || level === "danger" || cacheDrop;
-  const expanded = rescueManualOverride ?? urgent;
 
   el.rescueCard.classList.toggle(
     "alert-warn",
     level === "warn" || (cacheDrop && level !== "danger"),
   );
   el.rescueCard.classList.toggle("alert-danger", level === "danger");
-  el.rescueActions.classList.toggle("hidden", !expanded);
-  el.rescueToggleBtn.textContent = expanded ? s.rescueToggleHide : s.rescueToggleShow;
+  el.rescueActions.classList.toggle("hidden", !rescueExpanded);
+  el.rescueToggleBtn.textContent = rescueExpanded ? s.rescueToggleHide : s.rescueToggleShow;
 
   const canMsg = hasMessageCap();
   const canCtx = hasContextCap();
@@ -981,11 +980,7 @@ el.renameInput.addEventListener("keydown", (event) => {
 });
 
 el.rescueToggleBtn.addEventListener("click", () => {
-  const level = latestSnapshot?.modelLimit?.alertLevel ?? "unknown";
-  const cacheDrop = latestSnapshot?.latestTurn?.flags.includes("cache_drop") ?? false;
-  const currentlyExpanded =
-    rescueManualOverride ?? (level === "warn" || level === "danger" || cacheDrop);
-  rescueManualOverride = !currentlyExpanded;
+  rescueExpanded = !rescueExpanded;
   if (latestSnapshot) renderRescueBar(latestSnapshot, strings());
 });
 
@@ -1050,8 +1045,20 @@ el.actLean.addEventListener("click", async () => {
 });
 
 el.actCompact.addEventListener("click", async () => {
-  // Slash commands are composer-only shortcuts (app.sendMessage sends plain text),
-  // so copy /compact safely without wasting a turn.
+  if (hasMessageCap()) {
+    try {
+      const res = await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: "/compact" }],
+      });
+      if (!res.isError) {
+        showToast(strings().toastCompactSent);
+        return;
+      }
+    } catch {
+      // Fall back to clipboard copy below if sendMessage is rejected.
+    }
+  }
   const ok = await copyToClipboard("/compact");
   showToast(ok ? strings().toastCompactCopied : strings().toastActionFailed, !ok);
 });

@@ -39,11 +39,11 @@
 - 按 `model` 分组展示轮次、累计输出与平均缓存命中率。
 
 ### 4. 上下文抢救快捷动作栏（按 `hostCapabilities` 自动显隐）
-绿灯时默认紧凑收起；达到黄/红预警阈值或缓存骤降 `<50%` 时自动展开并高亮提示：
+默认直接展开展示（可按需手动收起），达到黄/红预警阈值或缓存骤降 `<50%` 时自动高亮提示：
 - **整理交接摘要**（`app.sendMessage`）：向当前对话发送结构化交接请求（已完成 / 关键文件 / 当前阻塞 / 下一步）。
 - **带摘要开新对话**（`app.sendMessage` + `_meta["com.google.antigravity/message"] = { target: "new" }`）：在同项目一键拉起新对话，并带入最新交接摘要与近期涉及文件。
 - **下一句省流模式**（`app.updateModelContext`）：为用户的下一条消息挂载省流提醒胶囊（零额外轮次，支持一键取消）。
-- **复制 `/compact`**：由于 MCP App 的 `sendMessage` 以纯文本发送消息而非触发输入框斜杠命令，自动降级为一键复制 `/compact` 并轻提示按 `Ctrl+V` 回车，避免白耗轮次。
+- **一键压缩上下文**：在侧栏视图中直接通过 `app.sendMessage("/compact")` 触发压缩；在不支持 `message` 能力的视图（如 `global` 全局页）中自动降级为复制 `/compact`。
 - **打开日志 / 复制报告**：通过 `com.google.antigravity/toggle-aux-pane` 直接打开当前 `transcript.jsonl`（不支持时降级复制路径），并支持一键复制精简 Markdown 用量报告。
 
 ### 5. 防抢屏锁定、标题重命名、设置抽屉与全局总览页
