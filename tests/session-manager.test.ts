@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_MODEL_LIMITS } from "../src/server/model-limits.js";
 import { SessionManager } from "../src/server/session-manager.js";
 import { StateStore } from "../src/server/state-store.js";
 import { jsonLine, planner, tempDirectory, writeTranscript } from "./fixtures.js";
@@ -20,6 +21,7 @@ const NEWER = "2026-12-07T11:00:00.000Z";
 const NEWEST = "2026-12-07T12:00:00.000Z";
 const USER_INPUT = { type: "USER_INPUT", content: "<USER_REQUEST>Run the tests</USER_REQUEST>" };
 const SYSTEM_MESSAGE = { type: "SYSTEM_MESSAGE" };
+const DEFAULT_SETTINGS = { warnThresholdPct: 60, dangerThresholdPct: 80, pollIntervalMs: 3000 };
 
 function setup() {
   const root = tempDirectory();
@@ -115,6 +117,7 @@ describe("session manager", () => {
       lockedConversationId: null,
       themeMode: "dark",
       localeMode: "auto",
+      ...DEFAULT_SETTINGS,
     });
     expect(readdirSync(dataDir)).toEqual(["state.json"]);
   });
@@ -132,6 +135,9 @@ describe("session manager", () => {
       activeSession: null,
       latestTurn: null,
       modelLimit: null,
+      ledger: null,
+      activeTranscriptPath: null,
+      handoffContext: null,
       recentTurns: [],
       sessions: [{ conversationId: USER_B }],
       warnings: [expect.stringMatching(/Locked session 11111111.*Unlock/)],
@@ -163,12 +169,18 @@ describe("session manager", () => {
       Array.from({ length: 15 }, (_, step) => step + 4),
     );
     expect(locked.activeSession?.turnCount).toBe(19);
+    expect(locked.ledger).toMatchObject({ turnCount: 19, totalInputAdded: 1900 });
   });
 
   it("uses preference defaults for missing or malformed state and can replace it", () => {
     const dataDir = tempDirectory();
     const store = new StateStore(dataDir);
-    const expected = { lockedConversationId: null, themeMode: "auto", localeMode: "auto" };
+    const expected = {
+      lockedConversationId: null,
+      themeMode: "auto",
+      localeMode: "auto",
+      ...DEFAULT_SETTINGS,
+    };
     expect(store.load()).toEqual(expected);
     store.update({ themeMode: "auto" });
     expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual(expected);
@@ -186,6 +198,108 @@ describe("session manager", () => {
       ...expected,
       themeMode: "light",
       localeMode: "en",
+    });
+  });
+
+  it("loads legacy preferences and persists the new settings across restarts", () => {
+    const { dataDir, manager, options } = setup();
+    new StateStore(dataDir).update({ themeMode: "dark" });
+    const legacy = { lockedConversationId: USER_A, themeMode: "dark", localeMode: "en" };
+    writeFileSync(join(dataDir, "state.json"), JSON.stringify(legacy));
+    expect(manager.getSnapshot()).toMatchObject({ ...legacy, ...DEFAULT_SETTINGS });
+
+    const updated = { warnThresholdPct: 44, dangerThresholdPct: 72, pollIntervalMs: 0 } as const;
+    expect(manager.setPreferences(updated)).toMatchObject({ ...legacy, ...updated });
+    expect(new SessionManager(options).getSnapshot()).toMatchObject({ ...legacy, ...updated });
+    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual({
+      ...legacy,
+      ...updated,
+    });
+  });
+
+  it("preserves valid thresholds when a patch is invalid and falls back for invalid saved settings", () => {
+    const { dataDir, manager } = setup();
+    const statePath = join(dataDir, "state.json");
+    expect(
+      manager.setPreferences({ warnThresholdPct: 44.4, dangerThresholdPct: 72.6 }),
+    ).toMatchObject({
+      warnThresholdPct: 44,
+      dangerThresholdPct: 73,
+    });
+    expect(manager.setPreferences({ warnThresholdPct: 73, pollIntervalMs: 5000 })).toMatchObject({
+      warnThresholdPct: 44,
+      dangerThresholdPct: 73,
+      pollIntervalMs: 5000,
+    });
+    expect(
+      manager.setPreferences({ warnThresholdPct: Number.NaN, dangerThresholdPct: 99 }),
+    ).toMatchObject({
+      warnThresholdPct: 44,
+      dangerThresholdPct: 73,
+    });
+    for (const settings of [
+      { warnThresholdPct: 96, dangerThresholdPct: 30, pollIntervalMs: 2000 },
+      { warnThresholdPct: 2, dangerThresholdPct: "high", pollIntervalMs: "3000" },
+    ]) {
+      writeFileSync(
+        statePath,
+        JSON.stringify({ lockedConversationId: null, themeMode: "light", ...settings }),
+      );
+      expect(new StateStore(dataDir).load()).toMatchObject({
+        themeMode: "light",
+        ...DEFAULT_SETTINGS,
+      });
+    }
+  });
+
+  it("recalculates every session summary with current thresholds and model limits", () => {
+    const { brainDir, manager, options } = setup();
+    const transcriptPath = writeTranscript(brainDir, USER_A, [
+      planner({
+        input_tokens: 600_000,
+        cache_read_tokens: 0,
+        content: "Ready",
+        tool_calls: [{ name: "read_file", args: { Path: "src/app.ts" } }],
+      }),
+    ]);
+    writeTranscript(brainDir, USER_B, [
+      planner({
+        created_at: OLDER,
+        model: "deepseek-r1",
+        input_tokens: 70_000,
+        cache_read_tokens: 0,
+      }),
+    ]);
+
+    expect(manager.getSnapshot()).toMatchObject({
+      version: "1.0.0",
+      activeTranscriptPath: transcriptPath,
+      handoffContext: { latestAssistantText: "Ready", recentFiles: ["src/app.ts"] },
+      ledger: { turnCount: 1, totalToolCalls: 1 },
+      customModelLimits: {},
+      builtinModelLimits: DEFAULT_MODEL_LIMITS,
+      sessions: [
+        { conversationId: USER_A, limitTokens: 1_000_000, usagePct: 60, alertLevel: "warn" },
+        { conversationId: USER_B, limitTokens: null, usagePct: null, alertLevel: "unknown" },
+      ],
+    });
+    expect(manager.setPreferences({ warnThresholdPct: 40, dangerThresholdPct: 55 })).toMatchObject({
+      activeSession: { alertLevel: "danger" },
+      modelLimit: { alertLevel: "danger" },
+    });
+    const customModelLimits = { "gemini-4-": 2_000_000, "deepseek-": 100_000 };
+    const expected = {
+      customModelLimits,
+      sessions: [
+        { conversationId: USER_A, limitTokens: 2_000_000, usagePct: 30, alertLevel: "ok" },
+        { conversationId: USER_B, limitTokens: 100_000, usagePct: 70, alertLevel: "danger" },
+      ],
+    };
+    expect(manager.setPreferences({ customModelLimits })).toMatchObject(expected);
+    expect(new SessionManager(options).getSnapshot()).toMatchObject(expected);
+    expect(manager.setPreferences({ customModelLimits: {} })).toMatchObject({
+      customModelLimits: {},
+      modelLimit: { source: "builtin", alertLevel: "danger" },
     });
   });
 });

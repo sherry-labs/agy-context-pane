@@ -17,6 +17,11 @@ function makeTurn(overrides: Partial<TurnRecord> = {}): TurnRecord {
     deltaTokens: null,
     deltaKind: "initial",
     previousModel: null,
+    toolCalls: [],
+    toolCallCount: 0,
+    hasError: false,
+    errorMessage: null,
+    flags: [],
     ...overrides,
   };
 }
@@ -40,20 +45,44 @@ describe("UI locale dictionary & resolution", () => {
 });
 
 describe("native SVG trend strip", () => {
-  it("returns empty string for empty turns and renders 15 bars with special turn classes", () => {
+  it("returns empty string for empty turns and renders anomaly & selected bar classes", () => {
     expect(renderTrendSvg([])).toBe("");
     const turns: TurnRecord[] = [
       makeTurn({ stepIndex: 1, totalInputTokens: 20_000, deltaKind: "initial" }),
-      makeTurn({ stepIndex: 2, totalInputTokens: 80_000, deltaKind: "model_switch" }),
-      makeTurn({ stepIndex: 3, totalInputTokens: 15_000, deltaKind: "compacted" }),
-      makeTurn({ stepIndex: 4, totalInputTokens: 30_000, deltaKind: "normal" }),
+      makeTurn({
+        stepIndex: 2,
+        totalInputTokens: 50_000,
+        deltaKind: "normal",
+        flags: ["spike"],
+      }),
+      makeTurn({
+        stepIndex: 3,
+        totalInputTokens: 80_000,
+        deltaKind: "model_switch",
+        flags: ["model_switch"],
+      }),
+      makeTurn({
+        stepIndex: 4,
+        totalInputTokens: 15_000,
+        deltaKind: "compacted",
+        flags: ["compacted"],
+      }),
+      makeTurn({
+        stepIndex: 5,
+        totalInputTokens: 30_000,
+        deltaKind: "normal",
+        flags: ["cache_drop"],
+      }),
+      makeTurn({ stepIndex: 6, totalInputTokens: 35_000, deltaKind: "normal" }),
     ];
-    const svg = renderTrendSvg(turns);
+    const svg = renderTrendSvg(turns, 1);
     expect(svg).toContain('<svg class="trend-svg"');
     expect(svg).toContain('class="bar-normal"');
+    expect(svg).toContain('class="bar-spike bar-selected"');
     expect(svg).toContain('class="bar-switch"');
     expect(svg).toContain('class="bar-compact"');
+    expect(svg).toContain('class="bar-cache-drop"');
     expect(svg).toContain('class="bar-latest"');
-    expect(svg.match(/<rect /g)?.length).toBe(4);
+    expect(svg.match(/<rect /g)?.length).toBe(6);
   });
 });

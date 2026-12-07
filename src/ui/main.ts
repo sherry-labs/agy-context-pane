@@ -4,26 +4,53 @@ import {
   applyHostStyleVariables,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
-import type { ContextSnapshot, LocaleMode, ThemeMode } from "../shared/types.js";
+import type {
+  ContextSnapshot,
+  LocaleMode,
+  PollIntervalMs,
+  ThemeMode,
+  TurnFlag,
+  TurnRecord,
+} from "../shared/types.js";
 import { LOCALE_DICTIONARIES, type LocaleStrings, resolveLocale } from "./locales.js";
 import { renderTrendSvg } from "./trend-svg.js";
 
-const POLL_INTERVAL_MS = 3500;
-
-const app = new App({ name: "agy-context-pane", version: "0.1.0" }, {});
+const app = new App({ name: "agy-context-pane", version: "1.0.0" }, {});
 
 let hostTheme: "light" | "dark" = "light";
 let hostLocale: string | undefined;
 let themeMode: ThemeMode = "auto";
 let localeMode: LocaleMode = "auto";
+let pollIntervalMs: PollIntervalMs = 3000;
+let pollTimerId: number | null = null;
 let latestSnapshot: ContextSnapshot | null = null;
 let bridgeConnected = false;
 let pollInFlight = false;
 let prefSeq = 0;
+let timelineExpanded = false;
+let inspectedTurnIndex: number | null = null;
+let settingsOpen = false;
+let feedbackTimerId: number | null = null;
 
 const el = {
   statusDot: document.getElementById("status-dot") as HTMLSpanElement,
   appTitle: document.getElementById("app-title") as HTMLSpanElement,
+  settingsBtn: document.getElementById("settings-btn") as HTMLButtonElement,
+  settingsDrawer: document.getElementById("settings-drawer") as HTMLElement,
+  settingsTitle: document.getElementById("settings-title") as HTMLElement,
+  settingsFeedback: document.getElementById("settings-feedback") as HTMLElement,
+  settingsThresholdsLabel: document.getElementById("settings-thresholds-label") as HTMLElement,
+  settingsWarnLabel: document.getElementById("settings-warn-label") as HTMLElement,
+  settingsDangerLabel: document.getElementById("settings-danger-label") as HTMLElement,
+  warnPctInput: document.getElementById("warn-pct-input") as HTMLInputElement,
+  dangerPctInput: document.getElementById("danger-pct-input") as HTMLInputElement,
+  saveThresholdsBtn: document.getElementById("save-thresholds-btn") as HTMLButtonElement,
+  settingsPollLabel: document.getElementById("settings-poll-label") as HTMLElement,
+  settingsCustomLimitsLabel: document.getElementById("settings-custom-limits-label") as HTMLElement,
+  customLimitsList: document.getElementById("custom-limits-list") as HTMLElement,
+  limitModelInput: document.getElementById("limit-model-input") as HTMLInputElement,
+  limitTokensInput: document.getElementById("limit-tokens-input") as HTMLInputElement,
+  addLimitBtn: document.getElementById("add-limit-btn") as HTMLButtonElement,
   sessionSelect: document.getElementById("session-select") as HTMLSelectElement,
   modeBadge: document.getElementById("mode-badge") as HTMLSpanElement,
   lockBtn: document.getElementById("lock-btn") as HTMLButtonElement,
@@ -54,11 +81,29 @@ const el = {
   deltaSub: document.getElementById("delta-sub") as HTMLElement,
   trendTitle: document.getElementById("trend-title") as HTMLSpanElement,
   trendMeta: document.getElementById("trend-meta") as HTMLSpanElement,
+  timelineToggleBtn: document.getElementById("timeline-toggle-btn") as HTMLButtonElement,
   trendChart: document.getElementById("trend-chart") as HTMLElement,
+  trendInspector: document.getElementById("trend-inspector") as HTMLElement,
+  timelineList: document.getElementById("timeline-list") as HTMLElement,
+  ledgerCard: document.getElementById("ledger-card") as HTMLElement,
+  ledgerTitle: document.getElementById("ledger-title") as HTMLElement,
+  ledgerFacts: document.getElementById("ledger-facts") as HTMLElement,
+  ledgerInLabel: document.getElementById("ledger-in-label") as HTMLElement,
+  ledgerInVal: document.getElementById("ledger-in-val") as HTMLElement,
+  ledgerCacheLabel: document.getElementById("ledger-cache-label") as HTMLElement,
+  ledgerCacheVal: document.getElementById("ledger-cache-val") as HTMLElement,
+  ledgerOutLabel: document.getElementById("ledger-out-label") as HTMLElement,
+  ledgerOutVal: document.getElementById("ledger-out-val") as HTMLElement,
+  ledgerAvgLabel: document.getElementById("ledger-avg-label") as HTMLElement,
+  ledgerAvgVal: document.getElementById("ledger-avg-val") as HTMLElement,
+  ledgerModelsWrap: document.getElementById("ledger-models-wrap") as HTMLElement,
+  ledgerByModelLabel: document.getElementById("ledger-by-model-label") as HTMLElement,
+  ledgerModels: document.getElementById("ledger-models") as HTMLElement,
 };
 
 const themeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".theme-btn"));
 const localeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".locale-btn"));
+const pollButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".poll-btn"));
 
 function strings(): LocaleStrings {
   return LOCALE_DICTIONARIES[resolveLocale(localeMode, hostLocale)];
@@ -81,6 +126,45 @@ function fmtTime(iso: string): string {
   return date.toTimeString().slice(0, 8);
 }
 
+function flagLabel(flag: TurnFlag, s: LocaleStrings): string {
+  switch (flag) {
+    case "spike":
+      return s.flagSpike;
+    case "compacted":
+      return s.flagCompacted;
+    case "model_switch":
+      return s.flagModelSwitch;
+    case "cache_drop":
+      return s.flagCacheDrop;
+    case "error":
+      return s.flagError;
+  }
+}
+
+function showSettingsFeedback(message: string, isError = false): void {
+  el.settingsFeedback.textContent = message;
+  el.settingsFeedback.classList.toggle("error", isError);
+  el.settingsFeedback.classList.remove("hidden");
+  if (feedbackTimerId !== null) window.clearTimeout(feedbackTimerId);
+  feedbackTimerId = window.setTimeout(() => {
+    el.settingsFeedback.classList.add("hidden");
+  }, 2400);
+}
+
+function syncPollingTimer(): void {
+  if (pollTimerId !== null) {
+    window.clearInterval(pollTimerId);
+    pollTimerId = null;
+  }
+  if (bridgeConnected && pollIntervalMs > 0) {
+    pollTimerId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshSnapshot(false);
+      }
+    }, pollIntervalMs);
+  }
+}
+
 function applyEffectiveTheme(): void {
   const root = document.documentElement;
   const effective = themeMode === "auto" ? hostTheme : themeMode;
@@ -100,10 +184,28 @@ function applyEffectiveLocale(): void {
   document.documentElement.lang = resolved;
   const s = LOCALE_DICTIONARIES[resolved];
   el.appTitle.textContent = s.appTitle;
+  el.settingsBtn.title = s.settingsBtnTitle;
+  el.settingsTitle.textContent = s.settingsTitle;
+  el.settingsThresholdsLabel.textContent = s.settingsThresholds;
+  el.settingsWarnLabel.textContent = s.settingsWarnPct;
+  el.settingsDangerLabel.textContent = s.settingsDangerPct;
+  el.saveThresholdsBtn.textContent = s.settingsSaveBtn;
+  el.settingsPollLabel.textContent = s.settingsPollLabel;
+  el.settingsCustomLimitsLabel.textContent = s.settingsCustomLimits;
+  el.limitModelInput.placeholder = s.settingsModelPlaceholder;
+  el.limitTokensInput.placeholder = s.settingsLimitPlaceholder;
+  el.addLimitBtn.textContent = s.settingsAddBtn;
   el.totalInputLabel.textContent = s.totalInputLabel;
   el.cacheLabel.textContent = s.cacheReadLabel;
   el.deltaLabel.textContent = s.deltaLabel;
   el.trendTitle.textContent = s.trendTitle;
+  el.timelineToggleBtn.textContent = timelineExpanded ? s.timelineToggleHide : s.timelineToggleShow;
+  el.ledgerTitle.textContent = s.ledgerTitle;
+  el.ledgerInLabel.textContent = s.ledgerInputAdded;
+  el.ledgerCacheLabel.textContent = s.ledgerCacheRead;
+  el.ledgerOutLabel.textContent = s.ledgerOutputTotal;
+  el.ledgerAvgLabel.textContent = s.ledgerAvgCache;
+  el.ledgerByModelLabel.textContent = s.ledgerByModel;
   el.emptyTitle.textContent = s.emptyTitle;
   el.emptyHint.textContent = s.emptyHint;
   el.unknownLimitNote.textContent = s.unknownLimitNote;
@@ -119,6 +221,10 @@ function applyEffectiveLocale(): void {
   for (const btn of localeButtons) {
     if (btn.dataset.locale === "auto") btn.textContent = s.localeAuto;
     btn.classList.toggle("active", btn.dataset.locale === localeMode);
+  }
+  for (const btn of pollButtons) {
+    if (btn.dataset.poll === "0") btn.textContent = s.settingsPollManual;
+    btn.classList.toggle("active", Number(btn.dataset.poll) === pollIntervalMs);
   }
 }
 
@@ -163,16 +269,219 @@ function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): voi
   }
 }
 
+function renderSettingsControls(snapshot: ContextSnapshot, s: LocaleStrings): void {
+  if (document.activeElement !== el.warnPctInput) {
+    el.warnPctInput.value = String(snapshot.warnThresholdPct);
+  }
+  if (document.activeElement !== el.dangerPctInput) {
+    el.dangerPctInput.value = String(snapshot.dangerThresholdPct);
+  }
+  for (const btn of pollButtons) {
+    btn.classList.toggle("active", Number(btn.dataset.poll) === snapshot.pollIntervalMs);
+  }
+
+  el.customLimitsList.replaceChildren();
+  const entries = Object.entries(snapshot.customModelLimits).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "subtle-note";
+    empty.textContent = s.settingsNoCustomLimits;
+    el.customLimitsList.append(empty);
+    return;
+  }
+  for (const [modelKey, limit] of entries) {
+    const row = document.createElement("div");
+    row.className = "limit-chip-row";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "limit-chip-model";
+    nameSpan.textContent = modelKey;
+    nameSpan.title = modelKey;
+
+    const right = document.createElement("span");
+    right.className = "limit-chip-right";
+    right.append(document.createTextNode(fmtNum(limit)));
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "limit-del-btn";
+    delBtn.textContent = "×";
+    delBtn.title = `Remove ${modelKey}`;
+    delBtn.addEventListener("click", () => {
+      const next = { ...snapshot.customModelLimits };
+      delete next[modelKey];
+      void updatePreferences({ customModelLimits: next }, true);
+    });
+    right.append(delBtn);
+
+    row.append(nameSpan, right);
+    el.customLimitsList.append(row);
+  }
+}
+
+function renderTrendInspector(turns: readonly TurnRecord[], s: LocaleStrings): void {
+  if (turns.length === 0) {
+    el.trendInspector.textContent = "";
+    return;
+  }
+  if (inspectedTurnIndex === null || inspectedTurnIndex >= turns.length) {
+    el.trendInspector.textContent = s.timelineHoverHint;
+    return;
+  }
+  const turn = turns[inspectedTurnIndex];
+  if (!turn) return;
+  const deltaStr =
+    turn.deltaTokens === null
+      ? s.deltaInitial
+      : `${turn.deltaTokens > 0 ? "+" : ""}${fmtCompact(turn.deltaTokens)}`;
+  const toolsStr =
+    turn.toolCalls.length > 0
+      ? ` · ${turn.toolCalls.map((t) => (t.count > 1 ? `${t.name}×${t.count}` : t.name)).join(", ")}`
+      : "";
+  const timeStr = fmtTime(turn.createdAt);
+  el.trendInspector.textContent = `#${turn.stepIndex}${timeStr ? ` ${timeStr}` : ""} · ${fmtCompact(turn.totalInputTokens)} (${deltaStr}) · ${turn.cacheRatioPct.toFixed(0)}%${toolsStr}`;
+}
+
+function renderTimeline(turns: readonly TurnRecord[], s: LocaleStrings): void {
+  el.timelineToggleBtn.textContent = timelineExpanded ? s.timelineToggleHide : s.timelineToggleShow;
+  el.timelineList.classList.toggle("hidden", !timelineExpanded);
+  if (!timelineExpanded) return;
+
+  el.timelineList.replaceChildren();
+  for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
+    const turn = turns[idx];
+    if (!turn) continue;
+    const item = document.createElement("div");
+    item.className = `tl-item${inspectedTurnIndex === idx ? " active" : ""}`;
+    item.dataset.turnIdx = String(idx);
+    item.addEventListener("click", () => {
+      inspectedTurnIndex = idx;
+      renderTrendAndTimeline(turns, s);
+    });
+
+    const topRow = document.createElement("div");
+    topRow.className = "tl-row";
+    const stepSpan = document.createElement("span");
+    stepSpan.className = "tl-step";
+    const timeStr = fmtTime(turn.createdAt);
+    stepSpan.textContent = `#${turn.stepIndex}${timeStr ? ` · ${timeStr}` : ""}`;
+    const modelSpan = document.createElement("span");
+    modelSpan.className = "tl-model";
+    modelSpan.textContent = turn.model;
+    modelSpan.title = turn.model;
+    topRow.append(stepSpan, modelSpan);
+
+    const midRow = document.createElement("div");
+    midRow.className = "tl-row";
+    const metrics = document.createElement("span");
+    metrics.className = "tl-metrics";
+    const totalEl = document.createElement("strong");
+    totalEl.textContent = fmtNum(turn.totalInputTokens);
+    const deltaEl = document.createElement("span");
+    if (turn.deltaTokens === null) {
+      deltaEl.className = "tl-delta-pos";
+      deltaEl.textContent = s.deltaInitial;
+    } else {
+      deltaEl.className = turn.deltaTokens < 0 ? "tl-delta-neg" : "tl-delta-pos";
+      deltaEl.textContent = `${turn.deltaTokens > 0 ? "+" : ""}${fmtNum(turn.deltaTokens)}`;
+    }
+    metrics.append(totalEl, deltaEl);
+
+    const cacheSpan = document.createElement("span");
+    cacheSpan.className = "tl-model";
+    cacheSpan.textContent = `${turn.cacheRatioPct.toFixed(1)}%`;
+    midRow.append(metrics, cacheSpan);
+
+    item.append(topRow, midRow);
+
+    if (turn.flags.length > 0) {
+      const flagsRow = document.createElement("div");
+      flagsRow.className = "tl-flags";
+      for (const flag of turn.flags) {
+        const pill = document.createElement("span");
+        pill.className = `flag-pill ${flag}`;
+        pill.textContent = flagLabel(flag, s);
+        if (flag === "error" && turn.errorMessage) pill.title = turn.errorMessage;
+        flagsRow.append(pill);
+      }
+      item.append(flagsRow);
+    }
+
+    if (turn.toolCalls.length > 0) {
+      const toolsRow = document.createElement("div");
+      toolsRow.className = "tl-tools";
+      for (const tc of turn.toolCalls) {
+        const chip = document.createElement("span");
+        chip.className = "tool-chip";
+        chip.textContent = tc.count > 1 ? `${tc.name} ×${tc.count}` : tc.name;
+        toolsRow.append(chip);
+      }
+      item.append(toolsRow);
+    }
+
+    el.timelineList.append(item);
+  }
+}
+
+function renderTrendAndTimeline(turns: readonly TurnRecord[], s: LocaleStrings): void {
+  el.trendChart.innerHTML = renderTrendSvg(turns, inspectedTurnIndex);
+  renderTrendInspector(turns, s);
+  renderTimeline(turns, s);
+}
+
+function renderLedger(snapshot: ContextSnapshot, s: LocaleStrings): void {
+  const ledger = snapshot.ledger;
+  if (!ledger || ledger.turnCount === 0) {
+    el.ledgerCard.classList.add("hidden");
+    return;
+  }
+  el.ledgerCard.classList.remove("hidden");
+  el.ledgerInVal.textContent = fmtCompact(ledger.totalInputAdded);
+  el.ledgerInVal.title = fmtNum(ledger.totalInputAdded);
+  el.ledgerCacheVal.textContent = fmtCompact(ledger.totalCacheRead);
+  el.ledgerCacheVal.title = fmtNum(ledger.totalCacheRead);
+  el.ledgerOutVal.textContent = fmtCompact(ledger.totalOutputTokens);
+  el.ledgerOutVal.title = fmtNum(ledger.totalOutputTokens);
+  el.ledgerAvgVal.textContent = `${ledger.avgCacheRatioPct.toFixed(1)}%`;
+
+  el.ledgerFacts.textContent = `${s.ledgerToolCalls} ${ledger.totalToolCalls} · ${s.ledgerErrors} ${ledger.errorStepCount} · ${s.ledgerCompactions} ${ledger.compactionCount}`;
+
+  if (ledger.byModel.length > 0) {
+    el.ledgerModelsWrap.classList.remove("hidden");
+    el.ledgerModels.replaceChildren();
+    for (const entry of ledger.byModel) {
+      const row = document.createElement("div");
+      row.className = "model-row";
+      const name = document.createElement("span");
+      name.className = "model-row-name";
+      name.textContent = entry.model;
+      name.title = entry.model;
+      const stats = document.createElement("span");
+      stats.className = "model-row-stats";
+      stats.textContent = `${entry.turnCount}${s.turnsUnit} · ${fmtCompact(entry.totalOutputTokens)} ${s.outputShort} · ${entry.avgCacheRatioPct.toFixed(0)}%`;
+      row.append(name, stats);
+      el.ledgerModels.append(row);
+    }
+  } else {
+    el.ledgerModelsWrap.classList.add("hidden");
+  }
+}
+
 function renderSnapshot(snapshot: ContextSnapshot): void {
+  const prevPoll = pollIntervalMs;
   latestSnapshot = snapshot;
   themeMode = snapshot.themeMode;
   localeMode = snapshot.localeMode ?? localeMode;
+  pollIntervalMs = snapshot.pollIntervalMs ?? 3000;
+  if (prevPoll !== pollIntervalMs) syncPollingTimer();
+
   applyEffectiveTheme();
   applyEffectiveLocale();
 
   const s = strings();
-  const isLocked = snapshot.selectionMode === "locked";
+  renderSettingsControls(snapshot, s);
 
+  const isLocked = snapshot.selectionMode === "locked";
   el.modeBadge.textContent = isLocked ? s.modeLocked : s.modeLatest;
   el.modeBadge.classList.toggle("locked", isLocked);
   el.modeBadge.classList.toggle("latest", !isLocked);
@@ -259,8 +568,12 @@ function renderSnapshot(snapshot: ContextSnapshot): void {
     }
   }
 
+  if (inspectedTurnIndex !== null && inspectedTurnIndex >= snapshot.recentTurns.length) {
+    inspectedTurnIndex = null;
+  }
   el.trendMeta.textContent = `${snapshot.recentTurns.length} / ${session.turnCount} ${s.turnsUnit}`;
-  el.trendChart.innerHTML = renderTrendSvg(snapshot.recentTurns);
+  renderTrendAndTimeline(snapshot.recentTurns, s);
+  renderLedger(snapshot, s);
 }
 
 async function refreshSnapshot(forceRefresh = false): Promise<void> {
@@ -285,11 +598,18 @@ async function refreshSnapshot(forceRefresh = false): Promise<void> {
   }
 }
 
-async function updatePreferences(patch: {
-  themeMode?: ThemeMode;
-  localeMode?: LocaleMode;
-  lockedConversationId?: string | null;
-}): Promise<void> {
+async function updatePreferences(
+  patch: {
+    themeMode?: ThemeMode;
+    localeMode?: LocaleMode;
+    lockedConversationId?: string | null;
+    warnThresholdPct?: number;
+    dangerThresholdPct?: number;
+    pollIntervalMs?: PollIntervalMs;
+    customModelLimits?: Record<string, number>;
+  },
+  showSaved = false,
+): Promise<void> {
   if (!bridgeConnected) return;
   const seq = ++prefSeq;
   try {
@@ -300,11 +620,85 @@ async function updatePreferences(patch: {
     const snapshot = res.structuredContent as ContextSnapshot | undefined;
     if (snapshot && seq === prefSeq) {
       renderSnapshot(snapshot);
+      if (showSaved) showSettingsFeedback(strings().settingsSavedToast);
     }
   } catch {
     // Ignore if running outside host bridge.
   }
 }
+
+el.settingsBtn.addEventListener("click", () => {
+  settingsOpen = !settingsOpen;
+  el.settingsDrawer.classList.toggle("hidden", !settingsOpen);
+  el.settingsBtn.classList.toggle("active", settingsOpen);
+  el.settingsBtn.setAttribute("aria-expanded", String(settingsOpen));
+});
+
+el.saveThresholdsBtn.addEventListener("click", () => {
+  const warn = Math.round(Number(el.warnPctInput.value));
+  const danger = Math.round(Number(el.dangerPctInput.value));
+  if (
+    !Number.isFinite(warn) ||
+    !Number.isFinite(danger) ||
+    warn < 10 ||
+    danger > 99 ||
+    warn >= danger
+  ) {
+    showSettingsFeedback(strings().settingsInvalidThresholds, true);
+    return;
+  }
+  void updatePreferences({ warnThresholdPct: warn, dangerThresholdPct: danger }, true);
+});
+
+for (const btn of pollButtons) {
+  btn.addEventListener("click", () => {
+    const ms = Number(btn.dataset.poll) as PollIntervalMs;
+    pollIntervalMs = ms;
+    syncPollingTimer();
+    applyEffectiveLocale();
+    void updatePreferences({ pollIntervalMs: ms }, true);
+  });
+}
+
+el.addLimitBtn.addEventListener("click", () => {
+  const modelKey = el.limitModelInput.value.trim();
+  const limit = Math.round(Number(el.limitTokensInput.value));
+  if (!modelKey || !Number.isFinite(limit) || limit <= 0) return;
+  const current = latestSnapshot?.customModelLimits ?? {};
+  const next = { ...current, [modelKey]: limit };
+  el.limitModelInput.value = "";
+  el.limitTokensInput.value = "";
+  void updatePreferences({ customModelLimits: next }, true);
+});
+
+el.timelineToggleBtn.addEventListener("click", () => {
+  timelineExpanded = !timelineExpanded;
+  if (latestSnapshot) {
+    renderTrendAndTimeline(latestSnapshot.recentTurns, strings());
+  }
+});
+
+el.trendChart.addEventListener("mouseover", (event) => {
+  const target = event.target as Element | null;
+  const idxAttr = target?.getAttribute("data-turn-idx");
+  if (idxAttr === null || idxAttr === undefined || !latestSnapshot) return;
+  const idx = Number(idxAttr);
+  if (Number.isInteger(idx) && idx !== inspectedTurnIndex) {
+    inspectedTurnIndex = idx;
+    renderTrendInspector(latestSnapshot.recentTurns, strings());
+  }
+});
+
+el.trendChart.addEventListener("click", (event) => {
+  const target = event.target as Element | null;
+  const idxAttr = target?.getAttribute("data-turn-idx");
+  if (idxAttr === null || idxAttr === undefined || !latestSnapshot) return;
+  const idx = Number(idxAttr);
+  if (!Number.isInteger(idx)) return;
+  inspectedTurnIndex = idx;
+  timelineExpanded = true;
+  renderTrendAndTimeline(latestSnapshot.recentTurns, strings());
+});
 
 for (const btn of themeButtons) {
   btn.addEventListener("click", () => {
@@ -350,7 +744,6 @@ el.refreshBtn.addEventListener("click", () => {
   void refreshSnapshot(true);
 });
 
-// Register MCP App handlers BEFORE connect() so no initial notification is missed.
 app.ontoolresult = (result) => {
   const snapshot = result.structuredContent as ContextSnapshot | undefined;
   if (snapshot) renderSnapshot(snapshot);
@@ -370,11 +763,7 @@ async function bootstrap(): Promise<void> {
     if (!latestSnapshot) {
       await refreshSnapshot(false);
     }
-    window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refreshSnapshot(false);
-      }
-    }, POLL_INTERVAL_MS);
+    syncPollingTimer();
   } catch {
     // Standalone preview outside MCP host.
   }

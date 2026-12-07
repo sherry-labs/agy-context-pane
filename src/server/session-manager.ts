@@ -1,11 +1,22 @@
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import type { ContextSnapshot, SessionSummary, TurnRecord } from "../shared/types.js";
-import { computeModelLimitInfo, loadModelLimits } from "./model-limits.js";
+import { resolve } from "node:path";
+import type {
+  AlertThresholds,
+  ContextSnapshot,
+  ModelLimitInfo,
+  SessionSummary,
+  TurnRecord,
+} from "../shared/types.js";
+import {
+  computeModelLimitInfo,
+  DEFAULT_MODEL_LIMITS,
+  loadModelLimits,
+  saveModelLimits,
+} from "./model-limits.js";
 import { type PanePreferences, StateStore } from "./state-store.js";
 import { IncrementalTranscriptReader } from "./transcript-reader.js";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "1.0.0";
 const MAX_SESSIONS = 30;
 const MAX_RECENT_TURNS = 15;
 
@@ -23,7 +34,9 @@ interface SnapshotOptions {
 interface DiscoveredSession {
   summary: SessionSummary;
   latestTurn: TurnRecord;
-  turns: TurnRecord[];
+  modelLimit: ModelLimitInfo;
+  transcriptPath: string;
+  transcript: NonNullable<ReturnType<IncrementalTranscriptReader["read"]>>;
   updatedAtMs: number;
   mtimeMs: number;
 }
@@ -36,15 +49,29 @@ export class SessionManager {
     this.stateStore = new StateStore(options.dataDir);
   }
 
-  setPreferences(patch: Partial<PanePreferences>): ContextSnapshot {
-    this.stateStore.update(patch);
+  setPreferences({
+    customModelLimits,
+    ...preferences
+  }: Partial<PanePreferences> & { customModelLimits?: Record<string, number> }): ContextSnapshot {
+    if (customModelLimits !== undefined) {
+      saveModelLimits(this.options.dataDir, customModelLimits, this.options.modelLimitsPath);
+    }
+    this.stateStore.update(preferences);
     return this.getSnapshot();
   }
 
   getSnapshot(options: SnapshotOptions = {}): ContextSnapshot {
-    const { lockedConversationId, themeMode, localeMode } = this.stateStore.load();
+    const preferences = this.stateStore.load();
+    const { lockedConversationId, warnThresholdPct, dangerThresholdPct } = preferences;
+    const thresholds = { warnPct: warnThresholdPct, dangerPct: dangerThresholdPct };
+    const customModelLimits = loadModelLimits(this.options.dataDir, this.options.modelLimitsPath);
     const warnings: string[] = [];
-    const discovered = this.discoverSessions(options.forceRefresh, warnings);
+    const discovered = this.discoverSessions(
+      options.forceRefresh,
+      warnings,
+      customModelLimits,
+      thresholds,
+    );
     const selectionMode = lockedConversationId === null ? "latest" : "locked";
     let active: DiscoveredSession | undefined;
     if (lockedConversationId !== null) {
@@ -65,26 +92,25 @@ export class SessionManager {
     if (selectionMode === "locked" && active && !sessions.includes(active.summary)) {
       sessions[MAX_SESSIONS - 1] = active.summary;
     }
-    const latestTurn = active?.latestTurn ?? null;
-    const modelLimit = latestTurn
-      ? computeModelLimitInfo(
-          latestTurn.model,
-          latestTurn.totalInputTokens,
-          loadModelLimits(this.options.dataDir, this.options.modelLimitsPath),
-        )
-      : null;
-
     return {
       version: APP_VERSION,
       generatedAt: new Date().toISOString(),
       selectionMode,
-      lockedConversationId,
-      themeMode,
-      localeMode,
+      ...preferences,
       activeSession: active?.summary ?? null,
-      latestTurn,
-      modelLimit,
-      recentTurns: active?.turns.slice(-MAX_RECENT_TURNS) ?? [],
+      latestTurn: active?.latestTurn ?? null,
+      modelLimit: active?.modelLimit ?? null,
+      recentTurns: active?.transcript.turns.slice(-MAX_RECENT_TURNS) ?? [],
+      ledger: active ? { ...active.transcript.ledger } : null,
+      activeTranscriptPath: active?.transcriptPath ?? null,
+      handoffContext: active
+        ? {
+            latestAssistantText: active.transcript.latestAssistantText,
+            recentFiles: [...active.transcript.recentFiles],
+          }
+        : null,
+      customModelLimits,
+      builtinModelLimits: { ...DEFAULT_MODEL_LIMITS },
       sessions,
       brainDir: this.options.brainDir,
       warnings,
@@ -94,6 +120,8 @@ export class SessionManager {
   private discoverSessions(
     forceRefresh: boolean | undefined,
     warnings: string[],
+    customModelLimits: Readonly<Record<string, number>>,
+    thresholds: AlertThresholds,
   ): DiscoveredSession[] {
     let directories: string[];
     try {
@@ -115,17 +143,16 @@ export class SessionManager {
     const sessions: DiscoveredSession[] = [];
     let unreadableCount = 0;
     for (const conversationId of conversationIds) {
+      const transcriptPath = resolve(
+        this.options.brainDir,
+        conversationId,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
       let reader = this.readers.get(conversationId);
       if (!reader) {
-        reader = new IncrementalTranscriptReader(
-          join(
-            this.options.brainDir,
-            conversationId,
-            ".system_generated",
-            "logs",
-            "transcript.jsonl",
-          ),
-        );
+        reader = new IncrementalTranscriptReader(transcriptPath);
         this.readers.set(conversationId, reader);
       }
       try {
@@ -136,6 +163,13 @@ export class SessionManager {
         const isSubagent = !state.hasUserInput && state.sawSystemMessage;
         const lastUpdatedAt = latestTurn.createdAt;
         const timestamp = Date.parse(lastUpdatedAt);
+        const modelLimit = computeModelLimitInfo(
+          latestTurn.model,
+          latestTurn.totalInputTokens,
+          customModelLimits,
+          thresholds,
+        );
+        const { limitTokens, usagePct, alertLevel } = modelLimit;
         sessions.push({
           summary: {
             conversationId,
@@ -145,11 +179,16 @@ export class SessionManager {
             lastUpdatedAt,
             lastModel: latestTurn.model,
             lastTotalInputTokens: latestTurn.totalInputTokens,
+            limitTokens,
+            usagePct,
+            alertLevel,
             turnCount: state.turns.length,
             hasCompaction: state.hasCompaction,
           },
           latestTurn,
-          turns: state.turns,
+          modelLimit,
+          transcriptPath,
+          transcript: state,
           updatedAtMs: Number.isNaN(timestamp) ? state.lastMtimeMs : timestamp,
           mtimeMs: state.lastMtimeMs,
         });

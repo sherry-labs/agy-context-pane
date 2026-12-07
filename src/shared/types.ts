@@ -2,11 +2,51 @@ export type ThemeMode = "auto" | "dark" | "light";
 
 export type LocaleMode = "auto" | "zh-CN" | "en";
 
+export type PollIntervalMs = 0 | 3000 | 5000 | 10000;
+
 export type DeltaKind = "initial" | "normal" | "model_switch" | "compacted";
+
+export type TurnFlag = "spike" | "compacted" | "model_switch" | "cache_drop" | "error";
 
 export type AlertLevel = "ok" | "warn" | "danger" | "unknown";
 
 export type SelectionMode = "latest" | "locked";
+
+export interface ToolCallSummary {
+  name: string;
+  count: number;
+}
+
+export interface AlertThresholds {
+  warnPct: number;
+  dangerPct: number;
+}
+
+export interface ModelUsageEntry {
+  model: string;
+  turnCount: number;
+  totalInputAdded: number;
+  totalCacheRead: number;
+  totalOutputTokens: number;
+  avgCacheRatioPct: number;
+}
+
+export interface SessionLedger {
+  turnCount: number;
+  totalInputAdded: number;
+  totalCacheRead: number;
+  totalOutputTokens: number;
+  avgCacheRatioPct: number;
+  totalToolCalls: number;
+  errorStepCount: number;
+  compactionCount: number;
+  byModel: ModelUsageEntry[];
+}
+
+export interface HandoffContext {
+  latestAssistantText: string | null;
+  recentFiles: string[];
+}
 
 export interface TurnRecord {
   stepIndex: number;
@@ -21,6 +61,11 @@ export interface TurnRecord {
   deltaTokens: number | null;
   deltaKind: DeltaKind;
   previousModel: string | null;
+  toolCalls: ToolCallSummary[];
+  toolCallCount: number;
+  hasError: boolean;
+  errorMessage: string | null;
+  flags: TurnFlag[];
 }
 
 export interface SessionSummary {
@@ -31,6 +76,9 @@ export interface SessionSummary {
   lastUpdatedAt: string;
   lastModel: string | null;
   lastTotalInputTokens: number | null;
+  limitTokens: number | null;
+  usagePct: number | null;
+  alertLevel: AlertLevel;
   turnCount: number;
   hasCompaction: boolean;
 }
@@ -50,10 +98,18 @@ export interface ContextSnapshot {
   lockedConversationId: string | null;
   themeMode: ThemeMode;
   localeMode: LocaleMode;
+  warnThresholdPct: number;
+  dangerThresholdPct: number;
+  pollIntervalMs: PollIntervalMs;
   activeSession: SessionSummary | null;
   latestTurn: TurnRecord | null;
   modelLimit: ModelLimitInfo | null;
   recentTurns: TurnRecord[];
+  ledger: SessionLedger | null;
+  activeTranscriptPath: string | null;
+  handoffContext: HandoffContext | null;
+  customModelLimits: Record<string, number>;
+  builtinModelLimits: Record<string, number>;
   sessions: SessionSummary[];
   brainDir: string;
   warnings: string[];

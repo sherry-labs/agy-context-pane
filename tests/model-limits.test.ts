@@ -1,7 +1,11 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computeModelLimitInfo, loadModelLimits } from "../src/server/model-limits.js";
+import {
+  computeModelLimitInfo,
+  loadModelLimits,
+  saveModelLimits,
+} from "../src/server/model-limits.js";
 import { tempDirectory } from "./fixtures.js";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -39,6 +43,17 @@ describe("model limits", () => {
       usagePct,
       alertLevel,
     });
+  });
+
+  it.each([
+    [39_900, 39.9, "ok"],
+    [40_000, 40, "warn"],
+    [70_000, 70, "warn"],
+    [70_100, 70.1, "danger"],
+  ])("uses custom alert thresholds at %i tokens", (tokens, usagePct, alertLevel) => {
+    expect(
+      computeModelLimitInfo("local", tokens, { local: 100_000 }, { warnPct: 40, dangerPct: 70 }),
+    ).toMatchObject({ usagePct, alertLevel });
   });
 
   it.each(["", " ", "gemini-5-unknown", "unknown", "toString"])(
@@ -92,8 +107,61 @@ describe("model limits", () => {
     vi.stubEnv("AGY_MODEL_LIMITS_FILE", envPath);
     expect(loadModelLimits(dataDir, explicitPath)).toEqual({ "gpt-4o": 300 });
     expect(loadModelLimits(dataDir)).toEqual({ "gpt-4o": 200 });
+    saveModelLimits(dataDir, { "gpt-4o": 350 }, explicitPath);
+    saveModelLimits(dataDir, { "gpt-4o": 250 });
+    expect(loadModelLimits(dataDir, explicitPath)).toEqual({ "gpt-4o": 350 });
+    expect(loadModelLimits(dataDir)).toEqual({ "gpt-4o": 250 });
     vi.stubEnv("AGY_MODEL_LIMITS_FILE", undefined);
     expect(loadModelLimits(dataDir)).toEqual({ "gpt-4o": 100 });
+  });
+
+  it("creates the data directory and atomically replaces it with sanitized overrides", () => {
+    const dataDir = join(tempDirectory(), "nested", "data");
+    vi.stubEnv("AGY_MODEL_LIMITS_FILE", undefined);
+    saveModelLimits(dataDir, { stale: 100 });
+    const saved = saveModelLimits(dataDir, {
+      " deepseek- ": 128_000,
+      "local-model": 65_535.8,
+      "": 1000,
+      "   ": 1000,
+      zero: 0,
+      negative: -8,
+      tiny: 0.1,
+      nan: Number.NaN,
+      infinite: Number.POSITIVE_INFINITY,
+    });
+    expect(saved).toEqual({ "deepseek-": 128_000, "local-model": 65_536 });
+    expect(loadModelLimits(dataDir)).toEqual(saved);
+    expect(readdirSync(dataDir)).toEqual(["model-limits.json"]);
+    expect(saveModelLimits(dataDir, {})).toEqual({});
+    expect(loadModelLimits(dataDir)).toEqual({});
+  });
+
+  it("cleans up the temporary file when the destination cannot be replaced", () => {
+    const dataDir = tempDirectory();
+    const destination = join(dataDir, "limits.json");
+    mkdirSync(destination);
+    const sentinel = join(destination, "existing.txt");
+    writeFileSync(sentinel, "existing content");
+    expect(() => saveModelLimits(dataDir, { local: 100 }, destination)).toThrow();
+    expect(readdirSync(dataDir)).toEqual(["limits.json"]);
+    expect(readFileSync(sentinel, "utf8")).toBe("existing content");
+  });
+
+  it("matches exact overrides first and then the longest hyphen-terminated prefix", () => {
+    const overrides = {
+      "DeepSeek-": 128_000,
+      "deepseek-r1-": 65_536,
+      "deepseek-r1-pro": 100_000,
+      "gpt-4o": 10_000,
+      "claude-": 512_000,
+    };
+    expect(computeModelLimitInfo("DEEPSEEK-R1-PRO", 0, overrides).limitTokens).toBe(100_000);
+    expect(computeModelLimitInfo("deepseek-R1-mini", 0, overrides).limitTokens).toBe(65_536);
+    expect(computeModelLimitInfo("deepseek-v3", 0, overrides).limitTokens).toBe(128_000);
+    expect(computeModelLimitInfo("gpt-4o-mini", 0, overrides).limitTokens).toBe(128_000);
+    expect(computeModelLimitInfo("claude-opus-4-6", 0, overrides).limitTokens).toBe(512_000);
+    expect(computeModelLimitInfo("deepseek", 0, overrides).alertLevel).toBe("unknown");
   });
 
   it("keeps builtins usable with a missing, corrupt or invalid override file", () => {

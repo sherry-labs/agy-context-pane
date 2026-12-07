@@ -37,7 +37,7 @@ async function connect() {
   });
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  return { client, path, dataDir };
+  return { client, path, dataDir, modelLimitsPath };
 }
 
 describe("context pane MCP server", () => {
@@ -139,11 +139,17 @@ describe("context pane MCP server", () => {
       lockedConversationId: ALTERNATE,
       themeMode: "dark",
       localeMode: "zh-CN",
+      warnThresholdPct: 60,
+      dangerThresholdPct: 80,
+      pollIntervalMs: 3000,
     });
     expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual({
       lockedConversationId: ALTERNATE,
       themeMode: "dark",
       localeMode: "zh-CN",
+      warnThresholdPct: 60,
+      dangerThresholdPct: 80,
+      pollIntervalMs: 3000,
     });
 
     const refreshed = await client.callTool(
@@ -169,6 +175,54 @@ describe("context pane MCP server", () => {
       localeMode: "zh-CN",
       activeSession: { conversationId: CONVERSATION },
     });
+  });
+
+  it("persists cockpit settings and returns recalculated alerts and active transcript metadata", async () => {
+    const { client, path, dataDir, modelLimitsPath } = await connect();
+    appendFileSync(
+      path,
+      jsonLine(
+        planner({
+          step_index: 2,
+          input_tokens: 5000,
+          cache_read_tokens: 55_000,
+          content: "Inspected the file",
+          tool_calls: [{ name: "read_file", args: { Path: JSON.stringify("D:\\src\\app.ts") } }],
+        }),
+      ),
+    );
+    const preferences = { warnThresholdPct: 40, dangerThresholdPct: 70, pollIntervalMs: 10_000 };
+    const updated = await client.callTool(
+      {
+        name: "set_pane_preferences",
+        arguments: { ...preferences, customModelLimits: { " gemini-4- ": 80_000, invalid: -1 } },
+      },
+      CallToolResultSchema,
+    );
+    expect(updated.isError).not.toBe(true);
+    const expected = {
+      ...preferences,
+      customModelLimits: { "gemini-4-": 80_000 },
+      ledger: { turnCount: 2, totalInputAdded: 10_000, totalCacheRead: 110_000, totalToolCalls: 1 },
+      activeTranscriptPath: path,
+      handoffContext: {
+        latestAssistantText: "Inspected the file",
+        recentFiles: ["D:\\src\\app.ts"],
+      },
+      modelLimit: { usagePct: 75, alertLevel: "danger", source: "override" },
+      activeSession: { usagePct: 75, alertLevel: "danger" },
+      sessions: [
+        { conversationId: CONVERSATION, limitTokens: 80_000, usagePct: 75, alertLevel: "danger" },
+        { conversationId: ALTERNATE, limitTokens: 80_000, alertLevel: "ok" },
+      ],
+    };
+    expect(updated.structuredContent).toMatchObject(expected);
+    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toMatchObject(
+      preferences,
+    );
+    expect(JSON.parse(readFileSync(modelLimitsPath, "utf8"))).toEqual(expected.customModelLimits);
+    const refreshed = await client.callTool({ name: "get_context_snapshot" }, CallToolResultSchema);
+    expect(refreshed.structuredContent).toMatchObject(expected);
   });
 
   it("accepts omitted arguments and reports an unknown model without a usage estimate", async () => {

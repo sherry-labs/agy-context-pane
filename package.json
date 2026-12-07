@@ -1,6 +1,6 @@
 {
   "name": "agy-context-pane",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Official Antigravity native MCP App sidebar plugin for real-time context window and prompt cache monitoring.",

@@ -24,8 +24,51 @@
             <button type="button" class="cap-btn theme-btn" data-theme="dark">Dark</button>
             <button type="button" class="cap-btn theme-btn" data-theme="light">Light</button>
           </fieldset>
+          <button type="button" id="settings-btn" class="gear-btn" title="Settings" aria-expanded="false">⚙</button>
         </div>
       </header>
+
+      <section id="settings-drawer" class="card settings-drawer hidden">
+        <div class="drawer-head">
+          <span id="settings-title" class="card-label">Settings</span>
+          <span id="settings-feedback" class="drawer-feedback hidden"></span>
+        </div>
+
+        <div class="setting-block">
+          <span id="settings-thresholds-label" class="setting-label">Alert thresholds (%)</span>
+          <div class="threshold-row">
+            <label class="inline-field">
+              <span id="settings-warn-label">Warn ≥</span>
+              <input id="warn-pct-input" type="number" min="10" max="98" step="1" value="60" />
+            </label>
+            <label class="inline-field">
+              <span id="settings-danger-label">Danger ></span>
+              <input id="danger-pct-input" type="number" min="11" max="99" step="1" value="80" />
+            </label>
+            <button type="button" id="save-thresholds-btn" class="mini-btn primary">Save</button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <span id="settings-poll-label" class="setting-label">Auto-refresh</span>
+          <fieldset class="capsule poll-capsule" aria-label="Auto-refresh interval">
+            <button type="button" class="cap-btn poll-btn" data-poll="3000">3s</button>
+            <button type="button" class="cap-btn poll-btn" data-poll="5000">5s</button>
+            <button type="button" class="cap-btn poll-btn" data-poll="10000">10s</button>
+            <button type="button" class="cap-btn poll-btn" data-poll="0">Manual</button>
+          </fieldset>
+        </div>
+
+        <div class="setting-block">
+          <span id="settings-custom-limits-label" class="setting-label">Custom model limits</span>
+          <div id="custom-limits-list" class="custom-limits-list"></div>
+          <div class="limit-add-row">
+            <input id="limit-model-input" type="text" placeholder="Model ID or prefix-" />
+            <input id="limit-tokens-input" type="number" min="1000" step="1000" placeholder="200000" />
+            <button type="button" id="add-limit-btn" class="mini-btn">Add</button>
+          </div>
+        </div>
+      </section>
 
       <section class="session-bar">
         <div class="session-select-wrap">
@@ -96,9 +139,43 @@
         <section class="card trend-card">
           <div class="trend-head">
             <span id="trend-title" class="card-label">Recent 15 turns</span>
-            <span id="trend-meta" class="trend-meta">0</span>
+            <div class="trend-head-right">
+              <span id="trend-meta" class="trend-meta">0</span>
+              <button type="button" id="timeline-toggle-btn" class="link-btn">Timeline ▾</button>
+            </div>
           </div>
           <div id="trend-chart" class="trend-chart"></div>
+          <div id="trend-inspector" class="trend-inspector"></div>
+          <div id="timeline-list" class="timeline-list hidden"></div>
+        </section>
+
+        <section id="ledger-card" class="card ledger-card hidden">
+          <div class="ledger-head">
+            <span id="ledger-title" class="card-label">Session Ledger</span>
+            <span id="ledger-facts" class="ledger-facts"></span>
+          </div>
+          <div class="ledger-grid">
+            <div class="ledger-cell">
+              <span id="ledger-in-label" class="ledger-k">New Input</span>
+              <span id="ledger-in-val" class="ledger-v">0</span>
+            </div>
+            <div class="ledger-cell">
+              <span id="ledger-cache-label" class="ledger-k">Cache Read</span>
+              <span id="ledger-cache-val" class="ledger-v">0</span>
+            </div>
+            <div class="ledger-cell">
+              <span id="ledger-out-label" class="ledger-k">Output</span>
+              <span id="ledger-out-val" class="ledger-v">0</span>
+            </div>
+            <div class="ledger-cell">
+              <span id="ledger-avg-label" class="ledger-k">Avg Cache</span>
+              <span id="ledger-avg-val" class="ledger-v">0%</span>
+            </div>
+          </div>
+          <div id="ledger-models-wrap" class="ledger-models-wrap hidden">
+            <div class="ledger-subhead" id="ledger-by-model-label">By Model</div>
+            <div id="ledger-models" class="ledger-models"></div>
+          </div>
         </section>
       </div>
     </main>

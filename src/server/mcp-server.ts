@@ -146,11 +146,17 @@ export function createContextPaneServer(
     {
       title: "Set Pane Preferences",
       description:
-        "App-only tool that persists theme mode, locale mode, and conversation lock state.",
+        "App-only tool that persists appearance, conversation lock, alert and polling settings, and custom model limits.",
       inputSchema: {
         themeMode: z.enum(["auto", "dark", "light"]).optional(),
         localeMode: z.enum(["auto", "zh-CN", "en"]).optional(),
         lockedConversationId: z.string().nullable().optional(),
+        warnThresholdPct: z.number().int().min(10).max(98).optional(),
+        dangerThresholdPct: z.number().int().min(11).max(99).optional(),
+        pollIntervalMs: z
+          .union([z.literal(0), z.literal(3000), z.literal(5000), z.literal(10000)])
+          .optional(),
+        customModelLimits: z.record(z.string(), z.number()).optional(),
       },
       _meta: {
         ui: {

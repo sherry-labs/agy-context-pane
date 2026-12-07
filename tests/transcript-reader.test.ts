@@ -197,6 +197,9 @@ describe("incremental transcript reader", () => {
         outputTokens: 0,
         totalInputTokens: 123,
         cacheRatioPct: 100,
+        hasError: true,
+        errorMessage: null,
+        flags: ["error"],
       },
       {
         inputTokens: 0,
@@ -206,9 +209,189 @@ describe("incremental transcript reader", () => {
         cacheRatioPct: 0,
         model: "unknown",
         createdAt: state?.lastFileMtimeIso,
+        toolCalls: [],
+        toolCallCount: 0,
+        hasError: false,
+        errorMessage: null,
+        flags: ["model_switch"],
       },
     ]);
     expect(state?.parseErrors).toBe(0);
+  });
+
+  it("groups recognized tool names and counts every entry in the raw tool_calls array", () => {
+    const { reader } = readerFor([
+      planner({
+        tool_calls: [
+          { name: "read_file", tool_name: "ignored" },
+          { tool_name: "read_file" },
+          { name: "", function: { name: "edit_file" } },
+          { name: "write_file" },
+          { name: "edit_file" },
+          { function: { name: "edit_file" } },
+          { name: "search" },
+          { name: " ", tool_name: 42 },
+          null,
+        ],
+      }),
+      planner({ tool_calls: { name: "read_file" } }),
+    ]);
+    expect(reader.read()?.turns).toMatchObject([
+      {
+        toolCallCount: 9,
+        toolCalls: [
+          { name: "edit_file", count: 3 },
+          { name: "read_file", count: 2 },
+          { name: "search", count: 1 },
+          { name: "write_file", count: 1 },
+        ],
+      },
+      { toolCallCount: 0, toolCalls: [] },
+    ]);
+  });
+
+  it("orders anomaly flags and respects spike, cache drop and error boundaries", () => {
+    const { reader } = readerFor([
+      planner({ input_tokens: 10_000, cache_read_tokens: 0 }),
+      planner({ input_tokens: 15_000, cache_read_tokens: 15_000, error: " \n " }),
+      planner({ input_tokens: 40_001, cache_read_tokens: 10_000, error: `  ${"x".repeat(200)}  ` }),
+      planner({ model: "alternate", input_tokens: 60_000, cache_read_tokens: 0 }),
+      { type: "CHECKPOINT" },
+      planner({ model: "alternate", input_tokens: 10_000, cache_read_tokens: 0, status: "ERROR" }),
+      planner({ model: "alternate", input_tokens: 9999, cache_read_tokens: 0 }),
+      planner({ model: "alternate", input_tokens: 10_000, cache_read_tokens: 0 }),
+    ]);
+    expect(reader.read()?.turns).toMatchObject([
+      { flags: [] },
+      { deltaTokens: 20_000, cacheRatioPct: 50, flags: [], hasError: false, errorMessage: null },
+      { flags: ["spike", "cache_drop", "error"], hasError: true, errorMessage: "x".repeat(160) },
+      { flags: ["model_switch", "cache_drop"] },
+      { flags: ["compacted", "error"], hasError: true, errorMessage: null },
+      { flags: [] },
+      { flags: ["cache_drop"] },
+    ]);
+  });
+
+  it("accumulates all valid turns, errors, and compactions across incremental reads", () => {
+    const { path, reader } = readerFor([
+      planner({ model: "zeta", tool_calls: [{ name: "read_file" }, { name: "read_file" }] }),
+      planner({
+        model: "alpha",
+        input_tokens: 200,
+        cache_read_tokens: 800,
+        output_tokens: 10,
+        status: "ERROR",
+      }),
+      { type: "ERROR_MESSAGE", error: "separate error" },
+    ]);
+    expect(reader.read()?.ledger).toMatchObject({
+      turnCount: 2,
+      totalToolCalls: 2,
+      errorStepCount: 2,
+    });
+
+    const remaining = [
+      planner({
+        model: "zeta",
+        input_tokens: 10_000,
+        cache_read_tokens: 20_000,
+        output_tokens: 5,
+        tool_calls: [{ name: "search" }],
+      }),
+      { type: "CHECKPOINT" },
+      { type: "CHECKPOINT" },
+      planner({
+        model: "zeta",
+        input_tokens: 5000,
+        cache_read_tokens: 0,
+        output_tokens: 0,
+        error: "failed",
+      }),
+      planner({
+        model: "zeta",
+        input_tokens: 20_000,
+        cache_read_tokens: 30_000,
+        output_tokens: 20,
+      }),
+      planner({ model: "zeta", input_tokens: 9000, cache_read_tokens: 1000, output_tokens: 15 }),
+      planner({ model: "beta", input_tokens: 0, cache_read_tokens: 0, output_tokens: 0 }),
+      { type: "ERROR_MESSAGE" },
+    ];
+    appendFileSync(path, remaining.map(jsonLine).join(""));
+    const state = reader.read();
+    expect(state?.turns[5]?.flags).toEqual(["compacted"]);
+    expect(state?.ledger).toEqual({
+      turnCount: 7,
+      totalInputAdded: 44_300,
+      totalCacheRead: 52_700,
+      totalOutputTokens: 75,
+      avgCacheRatioPct: 54.3,
+      totalToolCalls: 3,
+      errorStepCount: 4,
+      compactionCount: 3,
+      byModel: [
+        {
+          model: "zeta",
+          turnCount: 5,
+          totalInputAdded: 44_100,
+          totalCacheRead: 51_900,
+          totalOutputTokens: 65,
+          avgCacheRatioPct: 54.1,
+        },
+        {
+          model: "alpha",
+          turnCount: 1,
+          totalInputAdded: 200,
+          totalCacheRead: 800,
+          totalOutputTokens: 10,
+          avgCacheRatioPct: 80,
+        },
+        {
+          model: "beta",
+          turnCount: 1,
+          totalInputAdded: 0,
+          totalCacheRead: 0,
+          totalOutputTokens: 0,
+          avgCacheRatioPct: 0,
+        },
+      ],
+    });
+    expect(reader.read(true)?.ledger.turnCount).toBe(7);
+  });
+
+  it("keeps the newest assistant snippet and eight most recently touched unique paths", () => {
+    const files = Array.from({ length: 10 }, (_, index) => `D:\\src\\file-${index}.ts`);
+    const { path, reader } = readerFor([
+      planner({
+        content: "  First response  ",
+        tool_calls: files.slice(0, 9).map((Path) => ({ name: "read_file", args: { Path } })),
+      }),
+      planner({
+        content: " \n ",
+        tool_calls: [{ name: "edit_file", args: { Path: JSON.stringify(files[2]) } }],
+      }),
+    ]);
+    expect(reader.read()).toMatchObject({
+      latestAssistantText: "First response",
+      recentFiles: [files[2], ...files.slice(3, 9).reverse(), files[1]],
+    });
+    appendFileSync(
+      path,
+      jsonLine({
+        type: "PLANNER_RESPONSE",
+        content: `  ${"a".repeat(2100)}  `,
+        tool_calls: [
+          { name: "write_file", args: { Path: JSON.stringify(files[9]) } },
+          { name: "read_file", args: { Path: 42 } },
+          { name: "search", args: { Path: "ignored" } },
+        ],
+      }),
+    );
+    expect(reader.read()).toMatchObject({
+      latestAssistantText: "a".repeat(2000),
+      recentFiles: [files[9], files[2], ...files.slice(3, 9).reverse()],
+      ledger: { turnCount: 2, totalToolCalls: 10 },
+    });
   });
 
   it("extracts the first usable request, collapses whitespace and caps the title at 48 characters", () => {
@@ -246,7 +429,12 @@ describe("incremental transcript reader", () => {
     const { path, reader } = readerFor([
       { type: "USER_INPUT", content: "Old title" },
       { type: "CHECKPOINT" },
-      planner(),
+      { type: "ERROR_MESSAGE" },
+      planner({
+        model: "old-model",
+        content: "Old response",
+        tool_calls: [{ name: "read_file", args: { Path: "old.ts" } }],
+      }),
       planner(),
     ]);
     appendFileSync(path, "{bad}\n{partial");
@@ -254,6 +442,9 @@ describe("incremental transcript reader", () => {
       hasCompaction: true,
       parseErrors: 1,
       remainder: "{partial",
+      latestAssistantText: "Old response",
+      recentFiles: ["old.ts"],
+      ledger: { turnCount: 2, totalToolCalls: 1, errorStepCount: 1, compactionCount: 1 },
     });
     writeFileSync(path, jsonLine(planner({ step_index: 50 })));
     expect(reader.read()).toMatchObject({
@@ -263,6 +454,18 @@ describe("incremental transcript reader", () => {
       remainder: "",
       hasUserInput: false,
       firstUserTitle: null,
+      latestAssistantText: null,
+      recentFiles: [],
+      ledger: {
+        turnCount: 1,
+        totalInputAdded: 100,
+        totalCacheRead: 900,
+        totalOutputTokens: 25,
+        totalToolCalls: 0,
+        errorStepCount: 0,
+        compactionCount: 0,
+        byModel: [{ model: "gemini-4-neon-high", turnCount: 1 }],
+      },
       turns: [{ stepIndex: 50, deltaKind: "initial" }],
     });
     unlinkSync(path);
@@ -290,15 +493,23 @@ describe("incremental transcript reader", () => {
   });
 
   it("reparses a growing rewrite whose header changed", () => {
-    const { path, reader } = readerFor([planner({ step_index: 1 })]);
+    const { path, reader } = readerFor([
+      planner({ step_index: 1, tool_calls: [{ name: "read_file", args: { Path: "old.ts" } }] }),
+    ]);
     reader.read();
     writeFileSync(
       path,
-      jsonLine(planner({ step_index: 2 })) + jsonLine(planner({ step_index: 3 })),
+      jsonLine(
+        planner({ step_index: 2, tool_calls: [{ name: "write_file", args: { Path: "new.ts" } }] }),
+      ) + jsonLine(planner({ step_index: 3 })),
     );
-    expect(reader.read()?.turns).toMatchObject([
-      { stepIndex: 2, deltaKind: "initial" },
-      { stepIndex: 3, deltaKind: "normal" },
-    ]);
+    expect(reader.read()).toMatchObject({
+      turns: [
+        { stepIndex: 2, deltaKind: "initial" },
+        { stepIndex: 3, deltaKind: "normal" },
+      ],
+      ledger: { turnCount: 2, totalToolCalls: 1 },
+      recentFiles: ["new.ts"],
+    });
   });
 });
