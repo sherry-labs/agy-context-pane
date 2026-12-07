@@ -2,8 +2,8 @@ import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
-export default defineConfig({
-  root: resolve(__dirname, "src/ui"),
+export default defineConfig(({ mode }) => ({
+  root: resolve(__dirname, mode === "test" ? "." : "src/ui"),
   plugins: [viteSingleFile()],
   build: {
     outDir: resolve(__dirname, "dist/ui"),
@@ -15,4 +15,4 @@ export default defineConfig({
       input: resolve(__dirname, "src/ui/index.html"),
     },
   },
-});
+}));

@@ -1,0 +1,168 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  RESOURCE_MIME_TYPE,
+  registerAppResource,
+  registerAppTool,
+} from "@modelcontextprotocol/ext-apps/server";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import type { ContextSnapshot } from "../shared/types.js";
+import { APP_VERSION, SessionManager, type SessionManagerOptions } from "./session-manager.js";
+
+const APP_RESOURCE_URI = "ui://agy-context-pane/app.html";
+
+function loadUiHtml(): string {
+  const configuredPath = process.env.AGY_CONTEXT_PANE_HTML;
+  if (configuredPath && existsSync(configuredPath)) {
+    return readFileSync(configuredPath, "utf8");
+  }
+  const currentDir = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(currentDir, "ui", "index.html"),
+    resolve(currentDir, "..", "dist", "ui", "index.html"),
+    resolve(currentDir, "..", "..", "dist", "ui", "index.html"),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return readFileSync(candidate, "utf8");
+    }
+  }
+  throw new Error(`Unable to locate bundled UI HTML. Checked: ${candidates.join(", ")}`);
+}
+
+function summarize(snapshot: ContextSnapshot): string {
+  const { activeSession, latestTurn, modelLimit, selectionMode, warnings } = snapshot;
+  if (!activeSession || !latestTurn) {
+    return (
+      (selectionMode === "locked" ? warnings[0] : undefined) ??
+      "No sessions with recorded model turns."
+    );
+  }
+  const metrics = [
+    latestTurn.model.replace(/\s+/g, " ").trim() || "unknown",
+    `${latestTurn.totalInputTokens.toLocaleString("en-US")} input tokens`,
+  ];
+  if (modelLimit?.usagePct != null) {
+    metrics.push(`${modelLimit.usagePct}% of context window`);
+  }
+  metrics.push(`${latestTurn.cacheRatioPct}% cache hit`);
+  return `${activeSession.title} · ${metrics.join(" · ")}`;
+}
+
+export function createContextPaneServer(
+  options: SessionManagerOptions & { htmlLoader?: () => string },
+): McpServer {
+  const sessions = new SessionManager(options);
+  const htmlLoader = options.htmlLoader ?? loadUiHtml;
+  const server = new McpServer({
+    name: "agy-context-pane",
+    version: APP_VERSION,
+  });
+
+  registerAppResource(
+    server,
+    "Context Monitor View",
+    APP_RESOURCE_URI,
+    {
+      description: "Antigravity native sidebar UI for context window and cache monitoring.",
+      mimeType: RESOURCE_MIME_TYPE,
+      _meta: {
+        ui: {
+          prefersBorder: false,
+        },
+      },
+    },
+    async () => ({
+      contents: [
+        {
+          uri: APP_RESOURCE_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: htmlLoader(),
+          _meta: {
+            ui: {
+              prefersBorder: false,
+            },
+          },
+        },
+      ],
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "open_context_pane",
+    {
+      title: "Context Monitor",
+      description:
+        "Open the Context Monitor sidebar view to inspect live context window tokens and cache efficiency.",
+      inputSchema: {
+        conversationId: z.string().optional().describe("Optional conversation ID to focus"),
+      },
+      _meta: {
+        ui: {
+          resourceUri: APP_RESOURCE_URI,
+        },
+        "com.google.antigravity/ui": {
+          entrypoints: [{ type: "aux_pane", title: "Context" }],
+        },
+      },
+    },
+    async (args) => {
+      const snapshot = sessions.getSnapshot(args);
+      return {
+        content: [{ type: "text", text: summarize(snapshot) }],
+        structuredContent: { ...snapshot },
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "get_context_snapshot",
+    {
+      title: "Get Context Snapshot",
+      description: "App-only tool that fetches the current context window snapshot.",
+      inputSchema: {
+        conversationId: z.string().optional(),
+        forceRefresh: z.boolean().optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ["app"],
+        },
+      },
+    },
+    async (args) => ({
+      content: [{ type: "text", text: "Snapshot refreshed." }],
+      structuredContent: { ...sessions.getSnapshot(args) },
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "set_pane_preferences",
+    {
+      title: "Set Pane Preferences",
+      description:
+        "App-only tool that persists theme mode, locale mode, and conversation lock state.",
+      inputSchema: {
+        themeMode: z.enum(["auto", "dark", "light"]).optional(),
+        localeMode: z.enum(["auto", "zh-CN", "en"]).optional(),
+        lockedConversationId: z.string().nullable().optional(),
+      },
+      _meta: {
+        ui: {
+          visibility: ["app"],
+        },
+      },
+    },
+    async (args) => ({
+      content: [{ type: "text", text: "Preferences updated." }],
+      structuredContent: { ...sessions.setPreferences(args) },
+    }),
+  );
+
+  return server;
+}

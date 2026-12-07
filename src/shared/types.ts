@@ -1,5 +1,7 @@
 export type ThemeMode = "auto" | "dark" | "light";
 
+export type LocaleMode = "auto" | "zh-CN" | "en";
+
 export type DeltaKind = "initial" | "normal" | "model_switch" | "compacted";
 
 export type AlertLevel = "ok" | "warn" | "danger" | "unknown";
@@ -47,6 +49,7 @@ export interface ContextSnapshot {
   selectionMode: SelectionMode;
   lockedConversationId: string | null;
   themeMode: ThemeMode;
+  localeMode: LocaleMode;
   activeSession: SessionSummary | null;
   latestTurn: TurnRecord | null;
   modelLimit: ModelLimitInfo | null;
