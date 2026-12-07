@@ -16,7 +16,9 @@ Built strictly on Antigravity's native plugin architecture (`~/.gemini/config/pl
 
 ## Preview
 
-| Dark Cockpit (`aux_pane` · Timeline + Ledger) | Light Alert (`aux_pane` · >80% Rescue Bar) |
+> **Tip**: Drag the divider between the chat area and the right side pane all the way to the right (narrowest width, ~300–360px) for the cleanest, most compact cockpit look.
+
+| Dark Cockpit (`aux_pane` · Quick Actions + Touched Files) | Light Alert (`aux_pane` · >80% `/compact` + Ledger) |
 | :---: | :---: |
 | ![Dark zh-CN cockpit](docs/screenshots/dark-zh-active.png) | ![Light en warning cockpit](docs/screenshots/light-en-warning.png) |
 
