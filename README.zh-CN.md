@@ -46,10 +46,11 @@
 - **一键压缩上下文**：在侧栏视图中直接通过 `app.sendMessage("/compact")` 触发压缩；在不支持 `message` 能力的视图（如 `global` 全局页）中自动降级为复制 `/compact`。
 - **打开日志 / 复制报告**：通过 `com.google.antigravity/toggle-aux-pane` 直接打开当前 `transcript.jsonl`（不支持时降级复制路径），并支持一键复制精简 Markdown 用量报告。
 
-### 5. 防抢屏锁定、标题重命名、设置抽屉与全局总览页
+### 5. 触碰文件直开、全局置顶/标星/归档与自定义快捷模板
+- **本对话触碰文件（默认折叠）**：从真实 `edit_file` / `write_file`（**改**）与 `read_file`（**读**）的 `tool_calls` 中提取并去重，按“有改动优先 + 频次”展示前 8 个文件；点击任意文件直接调用 `com.google.antigravity/toggle-aux-pane`（合法 `file:///` URI）在侧栏新标签页打开（不支持时降级复制路径）。
 - **死锁会话防抢屏**：会话选择下拉框自动过滤子代理，默认跟踪最近活跃的用户对话；锁定后后台对话与子代理均不会跳屏。
-- **单一数据源真实标题与双向同步重命名（`✎`）**：自动读取 Antigravity 官方真实对话标题（优先 `ConversationService`，否则只读解析本机 `~/.gemini/antigravity/annotations/<id>.pbtxt` 并完整解码 UTF-8 中文转义），在 Antigravity 中改名随时同步到插件；仅当 MCP 进程具备 `ConversationService` 写权限时才展示 `✎` 重命名按钮（调用 `UpdateConversation` 双向同步），杜绝本地别名与宿主标题脱节。
-- **轻量设置抽屉（`⚙`）**：直接在面板中修改黄/红灯阈值、自动刷新间隔（`3s` / `5s` / `10s` / `手动`）以及自定义/新增任意模型参考上限（实时持久化至 `${PLUGIN_DATA}`）。
+- **单一数据源真实标题与双向同步操作**：自动读取 Antigravity 官方真实对话标题（优先 `ConversationService`，否则只读解析本机 `~/.gemini/antigravity/annotations/<id>.pbtxt` 并完整解码 UTF-8 中文转义）；仅当 MCP 进程连通 `ConversationService` 时才展示 `✎` 重命名按钮与全局总览页的「置顶 / 标星 / 归档」按钮（调用 `UpdateConversation` 无损同步，不连通时自动隐藏）。
+- **轻量设置抽屉（`⚙`）**：直接在面板中修改黄/红灯阈值、自动刷新间隔（`3s` / `5s` / `10s` / `手动`）、自定义模型上限，以及编辑「整理交接摘要 / 下一句省流胶囊」提示词模板与最多 2 个自定义快捷动作槽（支持 `sendMessage` 或 `updateModelContext`，附一键恢复默认）。
 - **全局对话总览页（`global` 入口）**：一屏卡片网格浏览所有近期活跃对话的标题、模型、进度条与最后活跃时间，点击卡片直接进入详情（在 `global` 视图下自动隐藏依赖 `message` / `updateModelContext` 的按钮）。
 
 ## 安装与使用
@@ -76,7 +77,7 @@ pnpm run dev:sync
 
 ```bash
 pnpm run typecheck   # TypeScript 严格类型检查
-pnpm run test        # 106 个离线 Vitest 单元与集成测试
+pnpm run test        # 125 个离线 Vitest 单元与集成测试
 pnpm run lint        # Biome 代码检查与格式化校验
 pnpm run build       # 构建单文件 UI 与打包 MCP Server
 pnpm run dev:sync    # 构建并同步至本机 Antigravity 插件目录

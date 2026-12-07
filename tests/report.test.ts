@@ -4,6 +4,7 @@ import {
   buildLeanModeContextText,
   buildNewChatHandoffPrompt,
   formatMarkdownReport,
+  toFileUri,
 } from "../src/shared/report.js";
 import type { ContextSnapshot, SessionSummary, TurnRecord } from "../src/shared/types.js";
 
@@ -22,6 +23,9 @@ const session: SessionSummary = {
   alertLevel: "warn",
   turnCount: 4,
   hasCompaction: true,
+  pinned: false,
+  starred: false,
+  archived: false,
 };
 
 const turn: TurnRecord = {
@@ -90,6 +94,8 @@ const snapshot: ContextSnapshot = {
     recentFiles: ["src/shared/report.ts", "D:\\AI\\projects\\example\\a`b.ts"],
     latestAssistantText: "  Done.\n```ts\nconst example = true;\n```\nNext: verify.  ",
   },
+  touchedFiles: [],
+  promptTemplates: { handoffSummary: null, leanContext: null, customActions: [] },
   conversationApiAvailable: true,
   sessionAliases: {},
   customModelLimits: {},
@@ -122,6 +128,19 @@ const unknownLimit: ContextSnapshot = {
     source: "unknown",
   },
 };
+
+describe("toFileUri", () => {
+  it.each([
+    ["D:\\AI\\项目\\a b.ts", "file:///D:/AI/%E9%A1%B9%E7%9B%AE/a%20b.ts"],
+    ["D:/AI/projects/foo bar/a.ts", "file:///D:/AI/projects/foo%20bar/a.ts"],
+    ["\\\\server\\share\\a b.ts", "file://server/share/a%20b.ts"],
+    ["//server/share/a b.ts", "file://server/share/a%20b.ts"],
+    ["/tmp/a b.ts", "file:///tmp/a%20b.ts"],
+    ["/tmp/a#b?c%.ts", "file:///tmp/a%23b%3Fc%25.ts"],
+  ])("converts %s to a file URI", (path, uri) => {
+    expect(toFileUri(path)).toBe(uri);
+  });
+});
 
 describe.each(["en", "zh-CN"] as const)("rescue helpers in %s", (locale) => {
   const zh = locale === "zh-CN";

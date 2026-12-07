@@ -71,12 +71,59 @@
             <button type="button" id="add-limit-btn" class="mini-btn">Add</button>
           </div>
         </div>
+
+        <details id="templates-details" class="tpl-details">
+          <summary id="settings-templates-title" class="tpl-summary">Quick Action Templates</summary>
+          <div class="tpl-body">
+            <label class="tpl-field">
+              <span id="settings-handoff-label" class="setting-label">Draft Handoff prompt</span>
+              <textarea id="tpl-handoff-input" rows="2" maxlength="2000"></textarea>
+            </label>
+            <label class="tpl-field">
+              <span id="settings-lean-label" class="setting-label">Lean Next Turn context pill</span>
+              <textarea id="tpl-lean-input" rows="2" maxlength="1000"></textarea>
+            </label>
+
+            <div class="slot-box">
+              <div class="slot-head">
+                <span id="slot-1-title" class="setting-label">Custom Slot 1</span>
+                <select id="slot-1-trigger" class="slot-select">
+                  <option value="sendMessage">Send message</option>
+                  <option value="updateModelContext">Attach context pill</option>
+                </select>
+              </div>
+              <input id="slot-1-label" class="slot-input" type="text" maxlength="32" placeholder="Button label" />
+              <textarea id="slot-1-prompt" class="slot-textarea" rows="2" maxlength="2000" placeholder="Prompt text"></textarea>
+            </div>
+
+            <div class="slot-box">
+              <div class="slot-head">
+                <span id="slot-2-title" class="setting-label">Custom Slot 2</span>
+                <select id="slot-2-trigger" class="slot-select">
+                  <option value="sendMessage">Send message</option>
+                  <option value="updateModelContext">Attach context pill</option>
+                </select>
+              </div>
+              <input id="slot-2-label" class="slot-input" type="text" maxlength="32" placeholder="Button label" />
+              <textarea id="slot-2-prompt" class="slot-textarea" rows="2" maxlength="2000" placeholder="Prompt text"></textarea>
+            </div>
+
+            <div class="tpl-actions">
+              <button type="button" id="save-templates-btn" class="mini-btn primary">Save</button>
+              <button type="button" id="reset-templates-btn" class="mini-btn">Reset Defaults</button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <section id="overview-view" class="overview-view hidden">
         <div class="overview-head">
           <span id="overview-title" class="card-label">Active Conversations</span>
           <div class="overview-controls">
+            <label id="overview-archived-wrap" class="toggle-label hidden">
+              <input id="overview-archived-toggle" type="checkbox" />
+              <span id="overview-archived-label">Archived</span>
+            </label>
             <label class="toggle-label">
               <input id="overview-subagent-toggle" type="checkbox" />
               <span id="overview-subagent-label">Subagents</span>
@@ -96,7 +143,7 @@
             <div class="session-select-wrap">
               <select id="session-select" class="session-select" aria-label="Session"></select>
             </div>
-            <button type="button" id="rename-btn" class="icon-btn rename-icon-btn" title="Rename">✎</button>
+            <button type="button" id="rename-btn" class="icon-btn rename-icon-btn hidden" title="Rename">✎</button>
           </div>
 
           <div id="rename-row" class="rename-row hidden">
@@ -163,6 +210,7 @@
               <button type="button" id="act-compact" class="rescue-btn">Compact Context</button>
               <button type="button" id="act-open-log" class="rescue-btn">Open Log</button>
               <button type="button" id="act-copy-report" class="rescue-btn">Copy Report</button>
+              <div id="custom-actions-mount" class="custom-actions-mount"></div>
             </div>
           </section>
 
@@ -196,32 +244,49 @@
             <div id="timeline-list" class="timeline-list hidden"></div>
           </section>
 
+          <section id="files-card" class="card files-card hidden">
+            <div class="section-head">
+              <span id="files-title" class="card-label">Touched Files</span>
+              <div class="section-head-right">
+                <span id="files-count" class="trend-meta">0</span>
+                <button type="button" id="files-toggle-btn" class="link-btn">Expand ▾</button>
+              </div>
+            </div>
+            <div id="files-list" class="files-list hidden"></div>
+          </section>
+
           <section id="ledger-card" class="card ledger-card hidden">
-            <div class="ledger-head">
+            <div class="section-head">
               <span id="ledger-title" class="card-label">Session Ledger</span>
-              <span id="ledger-facts" class="ledger-facts"></span>
-            </div>
-            <div class="ledger-grid">
-              <div class="ledger-cell">
-                <span id="ledger-in-label" class="ledger-k">New Input</span>
-                <span id="ledger-in-val" class="ledger-v">0</span>
-              </div>
-              <div class="ledger-cell">
-                <span id="ledger-cache-label" class="ledger-k">Cache Read</span>
-                <span id="ledger-cache-val" class="ledger-v">0</span>
-              </div>
-              <div class="ledger-cell">
-                <span id="ledger-out-label" class="ledger-k">Output</span>
-                <span id="ledger-out-val" class="ledger-v">0</span>
-              </div>
-              <div class="ledger-cell">
-                <span id="ledger-avg-label" class="ledger-k">Avg Cache</span>
-                <span id="ledger-avg-val" class="ledger-v">0%</span>
+              <div class="section-head-right">
+                <span id="ledger-summary" class="trend-meta"></span>
+                <button type="button" id="ledger-toggle-btn" class="link-btn">Details ▾</button>
               </div>
             </div>
-            <div id="ledger-models-wrap" class="ledger-models-wrap hidden">
-              <div class="ledger-subhead" id="ledger-by-model-label">By Model</div>
-              <div id="ledger-models" class="ledger-models"></div>
+            <div id="ledger-body" class="ledger-body hidden">
+              <div id="ledger-facts" class="ledger-facts"></div>
+              <div class="ledger-grid">
+                <div class="ledger-cell">
+                  <span id="ledger-in-label" class="ledger-k">New Input</span>
+                  <span id="ledger-in-val" class="ledger-v">0</span>
+                </div>
+                <div class="ledger-cell">
+                  <span id="ledger-cache-label" class="ledger-k">Cache Read</span>
+                  <span id="ledger-cache-val" class="ledger-v">0</span>
+                </div>
+                <div class="ledger-cell">
+                  <span id="ledger-out-label" class="ledger-k">Output</span>
+                  <span id="ledger-out-val" class="ledger-v">0</span>
+                </div>
+                <div class="ledger-cell">
+                  <span id="ledger-avg-label" class="ledger-k">Avg Cache</span>
+                  <span id="ledger-avg-val" class="ledger-v">0%</span>
+                </div>
+              </div>
+              <div id="ledger-models-wrap" class="ledger-models-wrap hidden">
+                <div class="ledger-subhead" id="ledger-by-model-label">By Model</div>
+                <div id="ledger-models" class="ledger-models"></div>
+              </div>
             </div>
           </section>
         </div>

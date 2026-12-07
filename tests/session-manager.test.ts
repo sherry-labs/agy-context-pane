@@ -11,8 +11,9 @@ import { describe, expect, it, vi } from "vitest";
 import { ConversationApiClient } from "../src/server/conversation-api.js";
 import { DEFAULT_MODEL_LIMITS } from "../src/server/model-limits.js";
 import { SessionManager } from "../src/server/session-manager.js";
-import { StateStore } from "../src/server/state-store.js";
+import { DEFAULT_PROMPT_TEMPLATES, StateStore } from "../src/server/state-store.js";
 import { extractProjectName } from "../src/server/transcript-reader.js";
+import type { PromptTemplates } from "../src/shared/types.js";
 import { jsonLine, planner, tempDirectory, writeTranscript } from "./fixtures.js";
 
 const USER_A = "11111111-user-a";
@@ -28,6 +29,7 @@ const DEFAULT_SETTINGS = {
   dangerThresholdPct: 80,
   pollIntervalMs: 3000,
   sessionAliases: {},
+  promptTemplates: DEFAULT_PROMPT_TEMPLATES,
 };
 
 function setup(conversationApi = new ConversationApiClient({ lsAddress: "", csrfToken: "" })) {
@@ -48,7 +50,11 @@ describe("session manager", () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(
       Response.json({
         conversations: [
-          { id: USER_A, annotations: { title: " Real title " }, state: { summary: "Summary A" } },
+          {
+            id: USER_A,
+            annotations: { title: " Real title ", pinned: true, starred: true, archived: true },
+            state: { summary: "Summary A" },
+          },
           { id: USER_B, annotations: { title: " " }, state: { summary: " Summary B " } },
           { id: SUBAGENT, metadata: { parentConversationId: USER_A } },
           { id: "system-agent", annotations: { title: "System agent" } },
@@ -88,6 +94,9 @@ describe("session manager", () => {
           conversationId: USER_A,
           title: "Real title",
           titleSource: "api",
+          pinned: true,
+          starred: true,
+          archived: true,
         }),
         expect.objectContaining({ conversationId: USER_B, title: "Summary B", titleSource: "api" }),
         expect.objectContaining({
@@ -102,6 +111,9 @@ describe("session manager", () => {
           title: "[agy-context-pane] Run the tests",
           titleSource: "transcript",
           projectName: "agy-context-pane",
+          pinned: false,
+          starred: false,
+          archived: false,
         }),
       ]),
     );
@@ -112,6 +124,9 @@ describe("session manager", () => {
     expect(offline.sessions.find(({ conversationId }) => conversationId === USER_A)).toMatchObject({
       title: "Alias A",
       titleSource: "alias",
+      pinned: false,
+      starred: false,
+      archived: false,
     });
   });
 
@@ -120,7 +135,9 @@ describe("session manager", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ conversations: [] }))
       .mockResolvedValueOnce(
-        Response.json({ conversation: { id: USER_A, annotations: { title: "Archived title" } } }),
+        Response.json({
+          conversation: { id: USER_A, annotations: { title: "Archived title", archived: true } },
+        }),
       );
     const conversationApi = new ConversationApiClient({
       lsAddress: "ls.invalid:42",
@@ -131,12 +148,51 @@ describe("session manager", () => {
     writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
     expect(await manager.setPreferences({ lockedConversationId: USER_A })).toMatchObject({
       conversationApiAvailable: true,
-      activeSession: { title: "Archived title", titleSource: "api" },
+      activeSession: { title: "Archived title", titleSource: "api", archived: true },
     });
     expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
       expect.stringMatching(/\/ListConversations$/),
       expect.stringMatching(/\/GetConversation$/),
     ]);
+  });
+
+  it("skips annotation mutations when ConversationService is unconfigured", async () => {
+    const api = new ConversationApiClient({ lsAddress: "", csrfToken: "" });
+    const update = vi.spyOn(api, "updateAnnotations");
+    const { brainDir, manager } = setup(api);
+    writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
+    expect(await manager.updateConversationAnnotations(USER_A, { pinned: true })).toMatchObject({
+      updated: false,
+      snapshot: {
+        conversationApiAvailable: false,
+        sessions: [{ conversationId: USER_A, pinned: false, starred: false, archived: false }],
+      },
+    });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("uses cached metadata when a configured annotation update is rejected", async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          conversations: [{ id: USER_A, annotations: { starred: true } }],
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const api = new ConversationApiClient({
+      lsAddress: "ls.invalid:42",
+      csrfToken: "fake",
+      fetchImpl,
+    });
+    const { brainDir, manager } = setup(api);
+    writeTranscript(brainDir, USER_A, [USER_INPUT, planner()]);
+    await manager.getSnapshot();
+    expect(await manager.updateConversationAnnotations(USER_A, { starred: false })).toMatchObject({
+      updated: false,
+      snapshot: { conversationApiAvailable: true, activeSession: { starred: true } },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it("saves and clears an alias across manager restarts with the API unconfigured", async () => {
@@ -161,7 +217,13 @@ describe("session manager", () => {
 
   it("follows the newest user session and honors an explicit focus without locking", async () => {
     const { brainDir, manager } = setup();
-    writeTranscript(brainDir, USER_A, [USER_INPUT, planner({ created_at: OLDER })]);
+    writeTranscript(brainDir, USER_A, [
+      USER_INPUT,
+      planner({
+        created_at: OLDER,
+        tool_calls: [{ name: "edit_file", args: { Path: "/src/first.ts" } }],
+      }),
+    ]);
     writeTranscript(brainDir, USER_B, [SYSTEM_MESSAGE, USER_INPUT, planner({ created_at: NEWER })]);
     writeTranscript(brainDir, SUBAGENT, [SYSTEM_MESSAGE, planner({ created_at: NEWEST })]);
     writeTranscript(brainDir, "no-turns", [USER_INPUT]);
@@ -171,6 +233,7 @@ describe("session manager", () => {
       selectionMode: "latest",
       lockedConversationId: null,
       activeSession: { conversationId: USER_B, title: "Run the tests", isSubagent: false },
+      touchedFiles: [],
       sessions: [
         {
           conversationId: SUBAGENT,
@@ -187,6 +250,16 @@ describe("session manager", () => {
       lockedConversationId: null,
       activeSession: { conversationId: SUBAGENT },
     });
+    expect((await manager.getSnapshot({ conversationId: USER_A })).touchedFiles).toEqual([
+      {
+        path: "/src/first.ts",
+        basename: "first.ts",
+        kind: "modified",
+        reads: 0,
+        writes: 1,
+        totalOps: 1,
+      },
+    ]);
     expect(
       (await manager.getSnapshot({ conversationId: "missing" })).activeSession?.conversationId,
     ).toBe(USER_B);
@@ -379,7 +452,99 @@ describe("session manager", () => {
       ...legacy,
       ...updated,
       sessionAliases: {},
+      promptTemplates: DEFAULT_PROMPT_TEMPLATES,
     });
+  });
+
+  it("sanitizes stored templates and fills the first two valid slots in order", () => {
+    const dataDir = tempDirectory();
+    writeFileSync(
+      join(dataDir, "state.json"),
+      JSON.stringify({
+        lockedConversationId: null,
+        themeMode: "dark",
+        promptTemplates: {
+          handoffSummary: `  ${"h".repeat(2100)}  `,
+          leanContext: 42,
+          customActions: [
+            null,
+            { id: "empty-label", label: "  ", prompt: "Do it", trigger: "sendMessage" },
+            { id: "empty-prompt", label: "Run", prompt: "  ", trigger: "updateModelContext" },
+            { id: "bad-trigger", label: "Run", prompt: "Do it", trigger: "invalid" },
+            {
+              label: `  ${"L".repeat(35)}  `,
+              prompt: `  ${"p".repeat(2100)}  `,
+              trigger: "sendMessage",
+            },
+            {
+              id: "  ",
+              label: "  Context  ",
+              prompt: "  Read this  ",
+              trigger: "updateModelContext",
+            },
+            { id: "overflow", label: "Ignore", prompt: "Ignore", trigger: "sendMessage" },
+          ],
+        },
+      }),
+    );
+    expect(new StateStore(dataDir).load()).toMatchObject({
+      themeMode: "dark",
+      promptTemplates: {
+        handoffSummary: "h".repeat(2000),
+        leanContext: null,
+        customActions: [
+          { id: "slot-1", label: "L".repeat(32), prompt: "p".repeat(2000), trigger: "sendMessage" },
+          { id: "slot-2", label: "Context", prompt: "Read this", trigger: "updateModelContext" },
+        ],
+      },
+    });
+  });
+
+  it("persists sanitized template updates and resets them without affecting other preferences", async () => {
+    const { dataDir, manager, options } = setup();
+    const customActions: PromptTemplates["customActions"] = [
+      { id: " ", label: " ", prompt: "Ignored", trigger: "sendMessage" },
+      { id: " ", label: "Blank prompt", prompt: " ", trigger: "sendMessage" },
+      { id: "  saved-id  ", label: "  Run  ", prompt: "  Do it  ", trigger: "sendMessage" },
+      { id: " ", label: "  Context  ", prompt: "  Review it  ", trigger: "updateModelContext" },
+      { id: "overflow", label: "Ignore", prompt: "Ignore", trigger: "sendMessage" },
+    ];
+    const updated = await manager.setPreferences({
+      themeMode: "dark",
+      promptTemplates: {
+        handoffSummary: "  Summarize it  ",
+        leanContext: `  ${"l".repeat(1100)}  `,
+        customActions,
+      },
+    });
+    const persisted: PromptTemplates = {
+      handoffSummary: "Summarize it",
+      leanContext: "l".repeat(1000),
+      customActions: [
+        { id: "saved-id", label: "Run", prompt: "Do it", trigger: "sendMessage" },
+        { id: "slot-2", label: "Context", prompt: "Review it", trigger: "updateModelContext" },
+      ],
+    };
+    expect(updated.promptTemplates).toEqual(persisted);
+    const statePath = join(dataDir, "state.json");
+    expect(JSON.parse(readFileSync(statePath, "utf8")).promptTemplates).toEqual(persisted);
+    const restarted = new SessionManager(options);
+    expect((await restarted.getSnapshot()).promptTemplates).toEqual(persisted);
+    expect(
+      (await restarted.setPreferences({ promptTemplates: { leanContext: "  " } })).promptTemplates,
+    ).toEqual({ ...persisted, leanContext: null });
+    expect(
+      (await restarted.setPreferences({ promptTemplates: { customActions: [] } })).promptTemplates,
+    ).toEqual({ ...persisted, leanContext: null, customActions: [] });
+    expect(
+      await restarted.setPreferences({ promptTemplates: DEFAULT_PROMPT_TEMPLATES }),
+    ).toMatchObject({
+      themeMode: "dark",
+      promptTemplates: { handoffSummary: null, leanContext: null, customActions: [] },
+    });
+    expect(JSON.parse(readFileSync(statePath, "utf8")).promptTemplates).toEqual(
+      DEFAULT_PROMPT_TEMPLATES,
+    );
   });
 
   it("preserves valid thresholds when a patch is invalid and falls back for invalid saved settings", async () => {

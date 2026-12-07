@@ -394,6 +394,81 @@ describe("incremental transcript reader", () => {
     });
   });
 
+  it("counts file tools, unwraps their paths, and deduplicates Windows path variants", () => {
+    const windowsPath = "D:\\Projects\\Pane\\Main.ts";
+    const { reader } = readerFor([
+      planner({
+        tool_calls: [
+          { name: "read_file", args: { Path: JSON.stringify(windowsPath), path: "unused.ts" } },
+          { name: "edit_file", args: { path: "d:/projects/pane/main.ts" } },
+          { name: "write_file", args: { Path: "  ", AbsolutePath: "D:\\projects/pane/MAIN.ts" } },
+          { name: "read_file", args: { TargetFile: "/tmp/Main.ts" } },
+          { name: "read_file", args: { Path: "/tmp/main.ts" } },
+          { name: "search", args: { Path: "/tmp/ignored.ts" } },
+          { name: "edit_file", args: { Path: JSON.stringify("  ") } },
+          { name: "read_file", args: { Path: 42 } },
+        ],
+      }),
+    ]);
+    expect(reader.read()?.touchedFiles).toEqual([
+      {
+        path: windowsPath,
+        basename: "Main.ts",
+        kind: "modified",
+        reads: 1,
+        writes: 2,
+        totalOps: 3,
+      },
+      { path: "/tmp/main.ts", basename: "main.ts", kind: "read", reads: 1, writes: 0, totalOps: 1 },
+      { path: "/tmp/Main.ts", basename: "Main.ts", kind: "read", reads: 1, writes: 0, totalOps: 1 },
+    ]);
+  });
+
+  it("ranks the top eight by modification, frequency, and latest operation across appends", () => {
+    const read = (Path: string) => ({ name: "read_file", args: { Path } });
+    const write = (Path: string) => ({ name: "write_file", args: { Path } });
+    const others = Array.from({ length: 8 }, (_, index) => `read-${index}.ts`);
+    const { path, reader } = readerFor([
+      planner({
+        tool_calls: [
+          write("frequent-write.ts"),
+          read("frequent-write.ts"),
+          read("frequent-write.ts"),
+          write("older-write.ts"),
+          write("newer-write.ts"),
+          ...Array.from({ length: 4 }, () => read("frequent-read.ts")),
+          ...others.map(read),
+        ],
+      }),
+    ]);
+    const basenames = () => reader.read()?.touchedFiles.map(({ basename }) => basename);
+    expect(basenames()).toEqual([
+      "frequent-write.ts",
+      "newer-write.ts",
+      "older-write.ts",
+      "frequent-read.ts",
+      ...others.slice(4).reverse(),
+    ]);
+    appendFileSync(
+      path,
+      jsonLine({
+        type: "PLANNER_RESPONSE",
+        tool_calls: [read("older-write.ts"), read("read-0.ts")],
+      }),
+    );
+    expect(basenames()).toEqual([
+      "frequent-write.ts",
+      "older-write.ts",
+      "newer-write.ts",
+      "frequent-read.ts",
+      "read-0.ts",
+      ...others.slice(5).reverse(),
+    ]);
+    const touched = reader.read(true)?.touchedFiles;
+    expect(touched?.[1]).toMatchObject({ reads: 1, writes: 1, totalOps: 2 });
+    expect(touched?.[4]).toMatchObject({ reads: 2, writes: 0, totalOps: 2 });
+  });
+
   it("extracts the first usable request, collapses whitespace and caps the title at 48 characters", () => {
     const { reader } = readerFor([
       { type: "USER_INPUT", content: "<USER_REQUEST>  \n </USER_REQUEST>" },
@@ -444,6 +519,7 @@ describe("incremental transcript reader", () => {
       remainder: "{partial",
       latestAssistantText: "Old response",
       recentFiles: ["old.ts"],
+      touchedFiles: [{ path: "old.ts", reads: 1, writes: 0 }],
       ledger: { turnCount: 2, totalToolCalls: 1, errorStepCount: 1, compactionCount: 1 },
     });
     writeFileSync(path, jsonLine(planner({ step_index: 50 })));
@@ -456,6 +532,7 @@ describe("incremental transcript reader", () => {
       firstUserTitle: null,
       latestAssistantText: null,
       recentFiles: [],
+      touchedFiles: [],
       ledger: {
         turnCount: 1,
         totalInputAdded: 100,
@@ -476,17 +553,23 @@ describe("incremental transcript reader", () => {
 
   it("reparses a same-size rewrite even when the original header survives", () => {
     const header = { type: "GENERIC", content: "x".repeat(300) };
-    const { path, reader } = readerFor([header, planner({ step_index: 10 })]);
+    const fileTurn = (step_index: number, Path: string) =>
+      planner({ step_index, tool_calls: [{ name: "read_file", args: { Path } }] });
+    const { path, reader } = readerFor([header, fileTurn(10, "old.ts")]);
     const originalTime = new Date("2026-12-07T10:00:00.000Z");
     utimesSync(path, originalTime, originalTime);
     const originalSize = reader.read()?.lastSize;
-    writeFileSync(path, jsonLine(header) + jsonLine(planner({ step_index: 20 })));
+    writeFileSync(path, jsonLine(header) + jsonLine(fileTurn(20, "new.ts")));
     const rewrittenTime = new Date("2026-12-07T11:00:00.000Z");
     utimesSync(path, rewrittenTime, rewrittenTime);
-    expect(reader.read()).toMatchObject({ lastSize: originalSize, turns: [{ stepIndex: 20 }] });
+    expect(reader.read()).toMatchObject({
+      lastSize: originalSize,
+      turns: [{ stepIndex: 20 }],
+      touchedFiles: [{ path: "new.ts", reads: 1 }],
+    });
 
     const changedHeader = { type: "GENERIC", content: "y".repeat(300) };
-    writeFileSync(path, jsonLine(changedHeader) + jsonLine(planner({ step_index: 30 })));
+    writeFileSync(path, jsonLine(changedHeader) + jsonLine(fileTurn(30, "alt.ts")));
     utimesSync(path, rewrittenTime, rewrittenTime);
     expect(reader.read()?.turns).toMatchObject([{ stepIndex: 20 }]);
     expect(reader.read(true)?.turns).toMatchObject([{ stepIndex: 30 }]);
@@ -510,6 +593,7 @@ describe("incremental transcript reader", () => {
       ],
       ledger: { turnCount: 2, totalToolCalls: 1 },
       recentFiles: ["new.ts"],
+      touchedFiles: [{ path: "new.ts", reads: 0, writes: 1 }],
     });
   });
 });

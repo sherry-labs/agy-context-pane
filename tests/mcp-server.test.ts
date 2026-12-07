@@ -6,7 +6,7 @@ import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ConversationApiClient } from "../src/server/conversation-api.js";
 import { createContextPaneServer } from "../src/server/mcp-server.js";
-import { StateStore } from "../src/server/state-store.js";
+import { DEFAULT_PROMPT_TEMPLATES, StateStore } from "../src/server/state-store.js";
 import { jsonLine, planner, tempDirectory, writeTranscript } from "./fixtures.js";
 
 const UI_URI = "ui://agy-context-pane/app.html";
@@ -54,6 +54,7 @@ describe("context pane MCP server", () => {
       "open_context_pane",
       "rename_conversation",
       "set_pane_preferences",
+      "update_conversation_annotations",
     ]);
     expect(tools.find(({ name }) => name === "open_context_pane")).toMatchObject({
       _meta: {
@@ -66,12 +67,28 @@ describe("context pane MCP server", () => {
         },
       },
     });
-    for (const name of ["get_context_snapshot", "set_pane_preferences", "rename_conversation"]) {
+    for (const name of [
+      "get_context_snapshot",
+      "set_pane_preferences",
+      "rename_conversation",
+      "update_conversation_annotations",
+    ]) {
       expect(tools.find((tool) => tool.name === name)?._meta?.ui).toEqual({ visibility: ["app"] });
     }
     expect(tools.find(({ name }) => name === "rename_conversation")?.inputSchema).toMatchObject({
       properties: { conversationId: { minLength: 1 }, title: { maxLength: 120 } },
       required: ["conversationId", "title"],
+    });
+    expect(
+      tools.find(({ name }) => name === "update_conversation_annotations")?.inputSchema,
+    ).toMatchObject({
+      properties: {
+        conversationId: { minLength: 1 },
+        pinned: { type: "boolean" },
+        starred: { type: "boolean" },
+        archived: { type: "boolean" },
+      },
+      required: ["conversationId"],
     });
     expect(await client.listResources()).toMatchObject({
       resources: [
@@ -158,6 +175,7 @@ describe("context pane MCP server", () => {
       dangerThresholdPct: 80,
       pollIntervalMs: 3000,
       sessionAliases: {},
+      promptTemplates: DEFAULT_PROMPT_TEMPLATES,
     });
     expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8"))).toEqual({
       lockedConversationId: ALTERNATE,
@@ -167,6 +185,7 @@ describe("context pane MCP server", () => {
       dangerThresholdPct: 80,
       pollIntervalMs: 3000,
       sessionAliases: {},
+      promptTemplates: DEFAULT_PROMPT_TEMPLATES,
     });
 
     const refreshed = await client.callTool(
@@ -226,6 +245,16 @@ describe("context pane MCP server", () => {
         latestAssistantText: "Inspected the file",
         recentFiles: ["D:\\src\\app.ts"],
       },
+      touchedFiles: [
+        {
+          path: "D:\\src\\app.ts",
+          basename: "app.ts",
+          kind: "read",
+          reads: 1,
+          writes: 0,
+          totalOps: 1,
+        },
+      ],
       modelLimit: { usagePct: 75, alertLevel: "danger", source: "override" },
       activeSession: { usagePct: 75, alertLevel: "danger" },
       sessions: [
@@ -339,5 +368,118 @@ describe("context pane MCP server", () => {
     expect(
       fetchImpl.mock.calls.filter(([url]) => String(url).endsWith("/UpdateConversation")),
     ).toHaveLength(1);
+  });
+
+  it("refreshes annotation flags through the app tool after ConversationService accepts a patch", async () => {
+    const annotationPatch = { pinned: true, starred: false, archived: true };
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          conversations: [{ id: CONVERSATION, annotations: { starred: true } }],
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          conversations: [{ id: CONVERSATION, annotations: annotationPatch }],
+        }),
+      );
+    const { client } = await connect(
+      new ConversationApiClient({ lsAddress: "mock.invalid:9", csrfToken: "fake", fetchImpl }),
+    );
+    const before = await client.callTool({ name: "get_context_snapshot" }, CallToolResultSchema);
+    expect(before.structuredContent).toMatchObject({
+      activeSession: { pinned: false, starred: true, archived: false },
+    });
+    const result = await client.callTool(
+      {
+        name: "update_conversation_annotations",
+        arguments: { conversationId: CONVERSATION, ...annotationPatch },
+      },
+      CallToolResultSchema,
+    );
+    expect(result.isError).not.toBe(true);
+    const summary = { conversationId: CONVERSATION, ...annotationPatch };
+    expect(result.structuredContent).toMatchObject({
+      updated: true,
+      conversationApiAvailable: true,
+      activeSession: summary,
+      sessions: [
+        summary,
+        { conversationId: ALTERNATE, pinned: false, starred: false, archived: false },
+      ],
+    });
+    expect(fetchImpl).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(/\/UpdateConversation$/),
+      expect.objectContaining({
+        body: JSON.stringify({ conversationId: CONVERSATION, annotations: annotationPatch }),
+      }),
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("returns an unmodified snapshot for annotation updates while unconfigured", async () => {
+    const { client } = await connect();
+    const result = await client.callTool(
+      {
+        name: "update_conversation_annotations",
+        arguments: { conversationId: CONVERSATION, pinned: true },
+      },
+      CallToolResultSchema,
+    );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      updated: false,
+      conversationApiAvailable: false,
+      activeSession: { pinned: false, starred: false, archived: false },
+    });
+  });
+
+  it("validates, sanitizes, and resets persisted prompt templates through the preferences tool", async () => {
+    const { client, dataDir } = await connect();
+    const customActions = [
+      {
+        id: "run",
+        label: ` ${"L".repeat(35)} `,
+        prompt: ` ${"P".repeat(2100)} `,
+        trigger: "sendMessage",
+      },
+      { id: "ignored", label: "  ", prompt: "Do it", trigger: "updateModelContext" },
+    ];
+    const result = await client.callTool(
+      {
+        name: "set_pane_preferences",
+        arguments: { promptTemplates: { handoffSummary: "  Write a handoff  ", customActions } },
+      },
+      CallToolResultSchema,
+    );
+    const persisted = {
+      handoffSummary: "Write a handoff",
+      leanContext: null,
+      customActions: [
+        { id: "run", label: "L".repeat(32), prompt: "P".repeat(2000), trigger: "sendMessage" },
+      ],
+    };
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toHaveProperty("promptTemplates", persisted);
+    const invalid = await client.callTool(
+      {
+        name: "set_pane_preferences",
+        arguments: { promptTemplates: { customActions: [...customActions, customActions[0]] } },
+      },
+      CallToolResultSchema,
+    );
+    expect(invalid.isError).toBe(true);
+    expect(new StateStore(dataDir).load().promptTemplates).toEqual(persisted);
+
+    const reset = await client.callTool(
+      { name: "set_pane_preferences", arguments: { promptTemplates: DEFAULT_PROMPT_TEMPLATES } },
+      CallToolResultSchema,
+    );
+    expect(reset.isError).not.toBe(true);
+    expect(reset.structuredContent).toHaveProperty("promptTemplates", DEFAULT_PROMPT_TEMPLATES);
+    expect(new StateStore(dataDir).load().promptTemplates).toEqual(DEFAULT_PROMPT_TEMPLATES);
   });
 });

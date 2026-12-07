@@ -149,7 +149,7 @@ export function createContextPaneServer(
     {
       title: "Set Pane Preferences",
       description:
-        "App-only tool that persists appearance, conversation lock, alert and polling settings, and custom model limits.",
+        "App-only tool that persists appearance, conversation lock, alert and polling settings, custom model limits, and prompt templates.",
       inputSchema: {
         themeMode: z.enum(["auto", "dark", "light"]).optional(),
         localeMode: z.enum(["auto", "zh-CN", "en"]).optional(),
@@ -160,6 +160,23 @@ export function createContextPaneServer(
           .union([z.literal(0), z.literal(3000), z.literal(5000), z.literal(10000)])
           .optional(),
         customModelLimits: z.record(z.string(), z.number()).optional(),
+        promptTemplates: z
+          .object({
+            handoffSummary: z.string().nullable().optional(),
+            leanContext: z.string().nullable().optional(),
+            customActions: z
+              .array(
+                z.object({
+                  id: z.string().min(1).max(32),
+                  label: z.string().max(40),
+                  prompt: z.string().max(2400),
+                  trigger: z.enum(["sendMessage", "updateModelContext"]),
+                }),
+              )
+              .max(2)
+              .optional(),
+          })
+          .optional(),
       },
       _meta: {
         ui: {
@@ -197,6 +214,40 @@ export function createContextPaneServer(
       return {
         content: [{ type: "text", text: message }],
         structuredContent: { ...snapshot, renamedVia },
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "update_conversation_annotations",
+    {
+      title: "Update Conversation Annotations",
+      description: "Pin, star, or archive an Antigravity conversation.",
+      inputSchema: {
+        conversationId: z.string().min(1),
+        pinned: z.boolean().optional(),
+        starred: z.boolean().optional(),
+        archived: z.boolean().optional(),
+      },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async ({ conversationId, pinned, starred, archived }) => {
+      const { snapshot, updated } = await sessions.updateConversationAnnotations(conversationId, {
+        pinned,
+        starred,
+        archived,
+      });
+      return {
+        content: [
+          {
+            type: "text",
+            text: updated
+              ? "Conversation annotations updated."
+              : "No conversation annotations updated.",
+          },
+        ],
+        structuredContent: { ...snapshot, updated },
       };
     },
   );

@@ -28,11 +28,15 @@ describe("ConversationApiClient", () => {
         conversations: [
           {
             id: "session",
-            annotations: { title: "  Real title  " },
+            annotations: { title: "  Real title  ", pinned: true, starred: true, archived: true },
             state: { summary: "  Summary  ", runState: "RUNNING" },
             metadata: { parentConversationId: " parent ", projectId: " project " },
           },
-          { conversationId: "untitled", annotations: { title: " " }, state: { summary: 1 } },
+          {
+            conversationId: "untitled",
+            annotations: { title: " ", pinned: "true", starred: 1, archived: false },
+            state: { summary: 1 },
+          },
           { annotations: { title: "No ID" } },
         ],
       }),
@@ -49,6 +53,9 @@ describe("ConversationApiClient", () => {
             parentConversationId: "parent",
             projectId: "project",
             runState: "RUNNING",
+            pinned: true,
+            starred: true,
+            archived: true,
           },
         ],
         [
@@ -60,6 +67,9 @@ describe("ConversationApiClient", () => {
             parentConversationId: null,
             projectId: null,
             runState: null,
+            pinned: false,
+            starred: false,
+            archived: false,
           },
         ],
       ]),
@@ -80,16 +90,23 @@ describe("ConversationApiClient", () => {
   it("uses the environment by default and retrieves one conversation", async () => {
     vi.stubEnv("ANTIGRAVITY_LS_ADDRESS", ADDRESS);
     vi.stubEnv("ANTIGRAVITY_CSRF_TOKEN", CSRF);
-    const fetchImpl = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(
-        Response.json({ conversation: { id: "session", state: { summary: " Latest summary " } } }),
-      );
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        conversation: {
+          id: "session",
+          annotations: { pinned: true, starred: true, archived: true },
+          state: { summary: " Latest summary " },
+        },
+      }),
+    );
     const client = new ConversationApiClient({ fetchImpl });
     expect(await client.getConversation("session")).toMatchObject({
       id: "session",
       title: null,
       summary: "Latest summary",
+      pinned: true,
+      starred: true,
+      archived: true,
     });
     expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
       `${BASE}/GetConversation`,
@@ -143,7 +160,47 @@ describe("ConversationApiClient", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
-  it("does not restore the stale list when a pre-rename request finishes late", async () => {
+  it.each(["pinned", "starred", "archived"] as const)(
+    "sends a partial %s patch, including false, and invalidates the cached list",
+    async (key) => {
+      const { client, fetchImpl } = setup();
+      const listWithFlag = (value: boolean) =>
+        Response.json({ conversations: [{ id: "session", annotations: { [key]: value } }] });
+      fetchImpl
+        .mockResolvedValueOnce(listWithFlag(true))
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(listWithFlag(false));
+      expect((await client.listConversations())?.get("session")?.[key]).toBe(true);
+      expect(await client.updateAnnotations("session", { pinned: undefined, [key]: false })).toBe(
+        true,
+      );
+      expect(fetchImpl).toHaveBeenNthCalledWith(
+        2,
+        `${BASE}/UpdateConversation`,
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ conversationId: "session", annotations: { [key]: false } }),
+        }),
+      );
+      expect((await client.listConversations())?.get("session")?.[key]).toBe(false);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("skips empty patches and preserves the cached list on failed updates", async () => {
+    const { client, fetchImpl } = setup();
+    fetchImpl
+      .mockResolvedValueOnce(conversationList("Cached"))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const cached = await client.listConversations();
+    expect(await client.updateAnnotations("session", { archived: undefined })).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(await client.updateAnnotations("session", { archived: true })).toBe(false);
+    expect(await client.listConversations()).toBe(cached);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not restore the stale list when a request started before an annotation update finishes late", async () => {
     const { client, fetchImpl } = setup();
     let finishList: (response: Response) => void = () => {};
     const staleList = new Promise<Response>((resolve) => {
@@ -154,7 +211,7 @@ describe("ConversationApiClient", () => {
       .mockResolvedValueOnce(Response.json({}))
       .mockResolvedValueOnce(conversationList("After"));
     const pending = client.listConversations();
-    expect(await client.renameConversation("session", "After")).toBe(true);
+    expect(await client.updateAnnotations("session", { pinned: true })).toBe(true);
     expect((await client.listConversations())?.get("session")?.title).toBe("After");
     finishList(conversationList("Before"));
     await pending;
@@ -171,6 +228,7 @@ describe("ConversationApiClient", () => {
       expect(await client.listConversations()).toBeNull();
       expect(await client.getConversation("session")).toBeNull();
       expect(await client.renameConversation("session", "Title")).toBe(false);
+      expect(await client.updateAnnotations("session", { pinned: true })).toBe(false);
     },
   );
 
@@ -212,6 +270,7 @@ describe("ConversationApiClient", () => {
     expect(await client.listConversations()).toBeNull();
     expect(await client.getConversation("session")).toBeNull();
     expect(await client.renameConversation("session", "Title")).toBe(false);
+    expect(await client.updateAnnotations("session", { pinned: true })).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

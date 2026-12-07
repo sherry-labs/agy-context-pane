@@ -5,7 +5,14 @@ export interface ConversationApiMeta {
   parentConversationId: string | null;
   projectId: string | null;
   runState: string | null;
+  pinned: boolean;
+  starred: boolean;
+  archived: boolean;
 }
+
+export type ConversationAnnotationPatch = Partial<
+  Pick<ConversationApiMeta, "pinned" | "starred" | "archived">
+>;
 
 interface ConversationApiOptions {
   lsAddress?: string;
@@ -31,13 +38,17 @@ function parseConversation(value: unknown): ConversationApiMeta | null {
   if (!id) return null;
   const state = asRecord(conversation?.state);
   const metadata = asRecord(conversation?.metadata);
+  const annotations = asRecord(conversation?.annotations);
   return {
     id,
-    title: readText(asRecord(conversation?.annotations)?.title),
+    title: readText(annotations?.title),
     summary: readText(state?.summary),
     parentConversationId: readText(metadata?.parentConversationId),
     projectId: readText(metadata?.projectId),
     runState: typeof state?.runState === "string" ? state.runState || null : null,
+    pinned: annotations?.pinned === true,
+    starred: annotations?.starred === true,
+    archived: annotations?.archived === true,
   };
 }
 
@@ -86,13 +97,30 @@ export class ConversationApiClient {
   }
 
   async renameConversation(conversationId: string, title: string): Promise<boolean> {
-    const response = await this.post("UpdateConversation", {
-      conversationId,
-      annotations: { title },
-    });
+    return this.updateConversation(conversationId, { title });
+  }
+
+  async updateAnnotations(
+    conversationId: string,
+    annotations: ConversationAnnotationPatch,
+  ): Promise<boolean> {
+    const patch: ConversationAnnotationPatch = {};
+    for (const key of ["pinned", "starred", "archived"] as const) {
+      const value = annotations[key];
+      if (typeof value === "boolean") patch[key] = value;
+    }
+    if (Object.keys(patch).length === 0) return false;
+    return this.updateConversation(conversationId, patch);
+  }
+
+  private async updateConversation(
+    conversationId: string,
+    annotations: ConversationAnnotationPatch & { title?: string },
+  ): Promise<boolean> {
+    const response = await this.post("UpdateConversation", { conversationId, annotations });
     if (!response) return false;
     this.cache = undefined;
-    // A list requested before the rename must not repopulate the cache.
+    // A list requested before the update must not repopulate the cache.
     this.pendingList = undefined;
     return true;
   }

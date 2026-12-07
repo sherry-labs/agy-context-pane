@@ -6,6 +6,7 @@ import type {
   ModelUsageEntry,
   SessionLedger,
   ToolCallSummary,
+  TouchedFileEntry,
   TurnFlag,
   TurnRecord,
 } from "../shared/types.js";
@@ -14,8 +15,13 @@ const HEAD_BYTES = 256;
 const CHUNK_BYTES = 64 * 1024;
 const TITLE_LENGTH = 48;
 const MAX_RECENT_FILES = 8;
+const MAX_TOUCHED_FILES = 8;
 const WORKSPACE_ROOTS = new Set(["projects", "repos", "workspace", "workspaces"]);
 const GENERATED_FOLDERS = new Set([".gemini", "brain", "browser_sandbox", "tmp", "temp"]);
+
+type TouchedFileStats = Pick<TouchedFileEntry, "path" | "basename" | "reads" | "writes"> & {
+  lastSeenOrder: number;
+};
 
 interface TranscriptState {
   byteOffset: number;
@@ -28,6 +34,9 @@ interface TranscriptState {
   modelUsage: Map<string, ModelUsageEntry>;
   latestAssistantText: string | null;
   recentFiles: string[];
+  touchedFiles: TouchedFileEntry[];
+  touchedFileStats: Map<string, TouchedFileStats>;
+  toolCallOrder: number;
   projectName: string | null;
   firstUserTitle: string | null;
   hasUserInput: boolean;
@@ -70,7 +79,7 @@ function filePath(value: unknown): string | undefined {
   if (path?.startsWith('"') && path.endsWith('"')) {
     try {
       const decoded: unknown = JSON.parse(path);
-      if (typeof decoded === "string") return decoded || undefined;
+      if (typeof decoded === "string") return decoded.trim() ? decoded : undefined;
     } catch {
       // Preserve the original path if it only happens to look JSON-quoted.
     }
@@ -117,9 +126,11 @@ export function extractProjectName(recentFiles: readonly string[]): string | nul
   return null;
 }
 
-function summarizeTools(calls: unknown[], recentFiles: string[]): ToolCallSummary[] {
+function summarizeTools(calls: unknown[], state: TranscriptState): ToolCallSummary[] {
+  const { recentFiles, touchedFileStats } = state;
   const counts = new Map<string, number>();
   for (const call of calls) {
+    state.toolCallOrder += 1;
     const tool = asRecord(call);
     const name =
       nonEmptyText(tool?.name) ??
@@ -128,14 +139,37 @@ function summarizeTools(calls: unknown[], recentFiles: string[]): ToolCallSummar
     if (!name) continue;
     counts.set(name, (counts.get(name) ?? 0) + 1);
 
-    if (name === "read_file" || name === "write_file" || name === "edit_file") {
-      const path = filePath(asRecord(tool?.args)?.Path);
-      if (!path) continue;
-      const existing = recentFiles.indexOf(path);
+    const isWrite = name === "write_file" || name === "edit_file";
+    if (!isWrite && name !== "read_file") continue;
+    const args = asRecord(tool?.args);
+    const primaryPath = filePath(args?.Path);
+    if (primaryPath) {
+      const existing = recentFiles.indexOf(primaryPath);
       if (existing !== -1) recentFiles.splice(existing, 1);
-      recentFiles.unshift(path);
+      recentFiles.unshift(primaryPath);
       if (recentFiles.length > MAX_RECENT_FILES) recentFiles.pop();
     }
+    const path =
+      primaryPath ??
+      filePath(args?.path) ??
+      filePath(args?.AbsolutePath) ??
+      filePath(args?.TargetFile);
+    if (!path) continue;
+
+    const normalized = path.replaceAll("\\", "/");
+    const key =
+      /^[a-zA-Z]:\//.test(normalized) || normalized.startsWith("//") || path.includes("\\")
+        ? normalized.toLowerCase()
+        : normalized;
+    let stats = touchedFileStats.get(key);
+    if (!stats) {
+      const basename = normalized.slice(normalized.lastIndexOf("/") + 1);
+      stats = { path, basename, reads: 0, writes: 0, lastSeenOrder: 0 };
+      touchedFileStats.set(key, stats);
+    }
+    stats.lastSeenOrder = state.toolCallOrder;
+    if (isWrite) stats.writes += 1;
+    else stats.reads += 1;
   }
   return Array.from(counts, ([name, count]) => ({ name, count })).sort(
     (a, b) => b.count - a.count || a.name.localeCompare(b.name),
@@ -275,11 +309,11 @@ export class IncrementalTranscriptReader {
   }
 
   private addTurn(record: Record<string, unknown>): void {
-    const { ledger, modelUsage, recentFiles, turns } = this.state;
+    const { ledger, modelUsage, turns } = this.state;
     const assistantText = nonEmptyText(record.content);
     if (assistantText) this.state.latestAssistantText = assistantText.slice(0, 2000);
     const calls: unknown[] = Array.isArray(record.tool_calls) ? record.tool_calls : [];
-    const toolCalls = summarizeTools(calls, recentFiles);
+    const toolCalls = summarizeTools(calls, this.state);
 
     const inputTokens = tokenCount(record.input_tokens);
     const cacheReadTokens = tokenCount(record.cache_read_tokens);
@@ -371,6 +405,7 @@ export class IncrementalTranscriptReader {
 
   private emptyState(): TranscriptState {
     const modelUsage = new Map<string, ModelUsageEntry>();
+    const touchedFileStats = new Map<string, TouchedFileStats>();
     return {
       byteOffset: 0,
       remainder: "",
@@ -397,6 +432,27 @@ export class IncrementalTranscriptReader {
       modelUsage,
       latestAssistantText: null,
       recentFiles: [],
+      get touchedFiles(): TouchedFileEntry[] {
+        return [...touchedFileStats.values()]
+          .sort(
+            (a, b) =>
+              Number(b.writes > 0) - Number(a.writes > 0) ||
+              b.reads + b.writes - (a.reads + a.writes) ||
+              b.lastSeenOrder - a.lastSeenOrder ||
+              a.path.localeCompare(b.path),
+          )
+          .slice(0, MAX_TOUCHED_FILES)
+          .map(({ path, basename, reads, writes }) => ({
+            path,
+            basename,
+            kind: writes > 0 ? "modified" : "read",
+            reads,
+            writes,
+            totalOps: reads + writes,
+          }));
+      },
+      touchedFileStats,
+      toolCallOrder: 0,
       projectName: null,
       firstUserTitle: null,
       hasUserInput: false,

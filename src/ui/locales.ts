@@ -23,6 +23,16 @@ export interface LocaleStrings {
   settingsSavedToast: string;
   settingsInvalidThresholds: string;
   settingsNoCustomLimits: string;
+  settingsTemplatesTitle: string;
+  settingsHandoffLabel: string;
+  settingsLeanLabel: string;
+  settingsSlotTitle: string;
+  settingsSlotLabelPlaceholder: string;
+  settingsSlotPromptPlaceholder: string;
+  settingsTriggerMessage: string;
+  settingsTriggerContext: string;
+  settingsResetTemplates: string;
+  settingsTemplatesResetToast: string;
   modeLatest: string;
   modeLocked: string;
   lockAction: string;
@@ -39,7 +49,18 @@ export interface LocaleStrings {
   backToOverview: string;
   overviewTitle: string;
   overviewShowSubagents: string;
+  overviewShowArchived: string;
   overviewEmpty: string;
+  overviewPinTitle: string;
+  overviewStarTitle: string;
+  overviewArchiveTitle: string;
+  overviewUnarchiveTitle: string;
+  toastPinned: string;
+  toastUnpinned: string;
+  toastStarred: string;
+  toastUnstarred: string;
+  toastArchived: string;
+  toastUnarchived: string;
   subagentTag: string;
   totalInputLabel: string;
   unknownLimitNote: string;
@@ -67,8 +88,12 @@ export interface LocaleStrings {
   toastLeanCleared: string;
   toastCompactSent: string;
   toastCompactCopied: string;
+  toastCustomSent: string;
+  toastCustomAttached: string;
   toastLogOpened: string;
   toastLogPathCopied: string;
+  toastFileOpened: string;
+  toastFilePathCopied: string;
   toastReportCopied: string;
   toastActionFailed: string;
   trendTitle: string;
@@ -80,7 +105,14 @@ export interface LocaleStrings {
   flagModelSwitch: string;
   flagCacheDrop: string;
   flagError: string;
+  filesTitle: string;
+  filesToggleShow: string;
+  filesToggleHide: string;
+  fileKindMod: string;
+  fileKindRead: string;
   ledgerTitle: string;
+  ledgerToggleShow: string;
+  ledgerToggleHide: string;
   ledgerInputAdded: string;
   ledgerCacheRead: string;
   ledgerOutputTotal: string;
@@ -120,12 +152,22 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     settingsSavedToast: "Saved",
     settingsInvalidThresholds: "Warn % must be lower than Danger % (10–99)",
     settingsNoCustomLimits: "Using built-in reference limits only.",
+    settingsTemplatesTitle: "Quick Action Templates",
+    settingsHandoffLabel: "Draft Handoff prompt",
+    settingsLeanLabel: "Lean Next Turn context pill",
+    settingsSlotTitle: "Custom Slot",
+    settingsSlotLabelPlaceholder: "Button label",
+    settingsSlotPromptPlaceholder: "Prompt text (leave empty to disable)",
+    settingsTriggerMessage: "Send message",
+    settingsTriggerContext: "Attach context pill",
+    settingsResetTemplates: "Reset Defaults",
+    settingsTemplatesResetToast: "Templates reset to defaults",
     modeLatest: "Latest",
     modeLocked: "Locked",
     lockAction: "Lock",
     unlockAction: "Unlock",
     refreshAction: "Refresh",
-    renameBtnTitle: "Rename conversation / alias",
+    renameBtnTitle: "Rename conversation",
     renamePlaceholderApi: "Rename Antigravity conversation...",
     renamePlaceholderAlias: "Local alias (empty to reset)...",
     renameSave: "Save",
@@ -136,7 +178,18 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     backToOverview: "← Overview",
     overviewTitle: "Active Conversations",
     overviewShowSubagents: "Subagents",
+    overviewShowArchived: "Archived",
     overviewEmpty: "No conversations with recorded model turns yet.",
+    overviewPinTitle: "Pin / Unpin",
+    overviewStarTitle: "Star / Unstar",
+    overviewArchiveTitle: "Archive (hide safely)",
+    overviewUnarchiveTitle: "Unarchive",
+    toastPinned: "Conversation pinned",
+    toastUnpinned: "Conversation unpinned",
+    toastStarred: "Conversation starred",
+    toastUnstarred: "Conversation unstarred",
+    toastArchived: "Conversation archived",
+    toastUnarchived: "Conversation restored",
     subagentTag: "[Subagent]",
     totalInputLabel: "Last Input",
     unknownLimitNote: "Unknown model limit · exact tokens only",
@@ -164,8 +217,12 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     toastLeanCleared: "Cleared lean-mode pill",
     toastCompactSent: "Sent /compact to chat",
     toastCompactCopied: "Copied /compact — paste (Ctrl+V) & press Enter",
+    toastCustomSent: "Sent custom prompt to chat",
+    toastCustomAttached: "Attached custom context pill",
     toastLogOpened: "Opened transcript.jsonl in side pane",
     toastLogPathCopied: "Copied transcript path to clipboard",
+    toastFileOpened: "Opened file in side pane",
+    toastFilePathCopied: "Copied file path to clipboard",
     toastReportCopied: "Copied Markdown usage report",
     toastActionFailed: "Action unavailable on this surface",
     trendTitle: "Recent 15 turns",
@@ -177,7 +234,14 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     flagModelSwitch: "Switch",
     flagCacheDrop: "Cache <50%",
     flagError: "Error",
+    filesTitle: "Touched Files",
+    filesToggleShow: "Expand ▾",
+    filesToggleHide: "Collapse ▴",
+    fileKindMod: "MOD",
+    fileKindRead: "READ",
     ledgerTitle: "Session Ledger",
+    ledgerToggleShow: "Details ▾",
+    ledgerToggleHide: "Details ▴",
     ledgerInputAdded: "New Input",
     ledgerCacheRead: "Cache Read",
     ledgerOutputTotal: "Output",
@@ -215,12 +279,22 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     settingsSavedToast: "已保存",
     settingsInvalidThresholds: "黄灯阈值须小于红灯阈值（10–99）",
     settingsNoCustomLimits: "当前仅使用内置参考上限。",
+    settingsTemplatesTitle: "自定义快捷指令模板",
+    settingsHandoffLabel: "「整理交接摘要」提示词",
+    settingsLeanLabel: "「下一句省流胶囊」文案",
+    settingsSlotTitle: "自定义快捷槽",
+    settingsSlotLabelPlaceholder: "按钮名称",
+    settingsSlotPromptPlaceholder: "提示词内容（留空则不启用）",
+    settingsTriggerMessage: "发送消息 (sendMessage)",
+    settingsTriggerContext: "挂载胶囊 (updateModelContext)",
+    settingsResetTemplates: "恢复默认",
+    settingsTemplatesResetToast: "已恢复默认指令模板",
     modeLatest: "最近更新",
     modeLocked: "已锁定",
     lockAction: "锁定",
     unlockAction: "解锁",
     refreshAction: "刷新",
-    renameBtnTitle: "重命名对话 / 备注名",
+    renameBtnTitle: "重命名对话",
     renamePlaceholderApi: "修改 Antigravity 真实标题...",
     renamePlaceholderAlias: "设置本地备注名（留空重置）...",
     renameSave: "确定",
@@ -231,7 +305,18 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     backToOverview: "← 返回总览",
     overviewTitle: "近期活跃对话",
     overviewShowSubagents: "含子代理",
+    overviewShowArchived: "含已归档",
     overviewEmpty: "暂无包含模型响应记录的对话。",
+    overviewPinTitle: "置顶 / 取消置顶",
+    overviewStarTitle: "标星 / 取消标星",
+    overviewArchiveTitle: "归档（仅隐藏不删除）",
+    overviewUnarchiveTitle: "取消归档",
+    toastPinned: "已置顶对话",
+    toastUnpinned: "已取消置顶",
+    toastStarred: "已标星对话",
+    toastUnstarred: "已取消标星",
+    toastArchived: "已归档对话",
+    toastUnarchived: "已取消归档",
     subagentTag: "[子代理]",
     totalInputLabel: "上次总输入",
     unknownLimitNote: "未知模型上限 · 仅显示精确 Token",
@@ -259,8 +344,12 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     toastLeanCleared: "已取消省流提醒胶囊",
     toastCompactSent: "已发送 /compact 压缩指令",
     toastCompactCopied: "已复制 /compact — 在输入框按 Ctrl+V 回车即可压缩",
+    toastCustomSent: "已发送自定义快捷指令",
+    toastCustomAttached: "已挂载自定义上下文胶囊",
     toastLogOpened: "已在侧栏打开 transcript.jsonl",
     toastLogPathCopied: "已复制 transcript.jsonl 路径",
+    toastFileOpened: "已在侧栏打开文件",
+    toastFilePathCopied: "已复制文件路径到剪贴板",
     toastReportCopied: "已复制 Markdown 用量报告",
     toastActionFailed: "当前视图不支持此操作",
     trendTitle: "最近 15 轮走势",
@@ -272,7 +361,14 @@ export const LOCALE_DICTIONARIES: Record<SupportedLocale, LocaleStrings> = {
     flagModelSwitch: "换模型",
     flagCacheDrop: "掉缓存 <50%",
     flagError: "出错",
+    filesTitle: "触碰文件",
+    filesToggleShow: "展开 ▾",
+    filesToggleHide: "收起 ▴",
+    fileKindMod: "改",
+    fileKindRead: "读",
     ledgerTitle: "本对话总账",
+    ledgerToggleShow: "明细 ▾",
+    ledgerToggleHide: "明细 ▴",
     ledgerInputAdded: "累计新增",
     ledgerCacheRead: "累计缓存",
     ledgerOutputTotal: "累计输出",

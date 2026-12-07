@@ -2,6 +2,13 @@ import type { ContextSnapshot, TurnFlag } from "./types.js";
 
 type ReportLocale = "en" | "zh-CN";
 
+export function toFileUri(filePath: string): string {
+  const normalized = filePath.replaceAll("\\", "/");
+  const path = normalized.startsWith("/") ? normalized : `/${normalized}`;
+  const encoded = encodeURI(path).replaceAll("#", "%23").replaceAll("?", "%3F");
+  return encoded.startsWith("//") ? `file:${encoded}` : `file://${encoded}`;
+}
+
 function formatter(locale: ReportLocale): Intl.NumberFormat {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
 }

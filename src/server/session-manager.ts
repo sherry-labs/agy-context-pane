@@ -8,14 +8,18 @@ import type {
   TurnRecord,
 } from "../shared/types.js";
 import { readLocalAnnotationTitle } from "./annotation-reader.js";
-import { ConversationApiClient, type ConversationApiMeta } from "./conversation-api.js";
+import {
+  type ConversationAnnotationPatch,
+  ConversationApiClient,
+  type ConversationApiMeta,
+} from "./conversation-api.js";
 import {
   computeModelLimitInfo,
   DEFAULT_MODEL_LIMITS,
   loadModelLimits,
   saveModelLimits,
 } from "./model-limits.js";
-import { normalizeSessionAlias, type PanePreferences, StateStore } from "./state-store.js";
+import { normalizeSessionAlias, type PanePreferencesPatch, StateStore } from "./state-store.js";
 import { IncrementalTranscriptReader } from "./transcript-reader.js";
 
 export const APP_VERSION = "1.0.0";
@@ -57,7 +61,7 @@ export class SessionManager {
   async setPreferences({
     customModelLimits,
     ...preferences
-  }: Partial<Omit<PanePreferences, "sessionAliases">> & {
+  }: PanePreferencesPatch & {
     customModelLimits?: Record<string, number>;
   }): Promise<ContextSnapshot> {
     if (customModelLimits !== undefined) {
@@ -83,6 +87,16 @@ export class SessionManager {
 
     this.stateStore.setAlias(conversationId, title);
     return { snapshot: await this.getSnapshot(), renamedVia: "alias" };
+  }
+
+  async updateConversationAnnotations(
+    conversationId: string,
+    annotations: ConversationAnnotationPatch,
+  ): Promise<{ snapshot: ContextSnapshot; updated: boolean }> {
+    const updated =
+      this.conversationApi.isConfigured() &&
+      (await this.conversationApi.updateAnnotations(conversationId, annotations));
+    return { snapshot: await this.getSnapshot({ forceRefresh: updated }), updated };
   }
 
   async getSnapshot(options: SnapshotOptions = {}): Promise<ContextSnapshot> {
@@ -147,6 +161,7 @@ export class SessionManager {
             recentFiles: [...active.transcript.recentFiles],
           }
         : null,
+      touchedFiles: active?.transcript.touchedFiles ?? [],
       customModelLimits,
       builtinModelLimits: { ...DEFAULT_MODEL_LIMITS },
       conversationApiAvailable: conversations !== null,
@@ -250,6 +265,9 @@ export class SessionManager {
             alertLevel,
             turnCount: state.turns.length,
             hasCompaction: state.hasCompaction,
+            pinned: meta?.pinned ?? false,
+            starred: meta?.starred ?? false,
+            archived: meta?.archived ?? false,
           },
           latestTurn,
           modelLimit,

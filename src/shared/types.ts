@@ -50,6 +50,32 @@ export interface HandoffContext {
   recentFiles: string[];
 }
 
+export type TouchedFileKind = "modified" | "read";
+
+export interface TouchedFileEntry {
+  path: string;
+  basename: string;
+  kind: TouchedFileKind;
+  reads: number;
+  writes: number;
+  totalOps: number;
+}
+
+export type CustomActionTrigger = "sendMessage" | "updateModelContext";
+
+export interface CustomQuickAction {
+  id: string;
+  label: string;
+  prompt: string;
+  trigger: CustomActionTrigger;
+}
+
+export interface PromptTemplates {
+  handoffSummary: string | null;
+  leanContext: string | null;
+  customActions: CustomQuickAction[];
+}
+
 export interface TurnRecord {
   stepIndex: number;
   createdAt: string;
@@ -85,6 +111,9 @@ export interface SessionSummary {
   alertLevel: AlertLevel;
   turnCount: number;
   hasCompaction: boolean;
+  pinned: boolean;
+  starred: boolean;
+  archived: boolean;
 }
 
 export interface ModelLimitInfo {
@@ -112,6 +141,8 @@ export interface ContextSnapshot {
   ledger: SessionLedger | null;
   activeTranscriptPath: string | null;
   handoffContext: HandoffContext | null;
+  touchedFiles: TouchedFileEntry[];
+  promptTemplates: PromptTemplates;
   conversationApiAvailable: boolean;
   sessionAliases: Record<string, string>;
   customModelLimits: Record<string, number>;

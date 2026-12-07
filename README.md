@@ -47,10 +47,11 @@ Always visible directly in the cockpit (collapsible on click) and highlighted au
 - **Compact Context**: directly triggers `/compact` via `app.sendMessage()` when available in `aux_pane` (gracefully falling back to copying `/compact` on surfaces without `message` capability).
 - **Open Log & Copy Report**: opens `transcript.jsonl` via `com.google.antigravity/toggle-aux-pane` (gracefully falling back to copying the path when unsupported) and copies a clean Markdown usage report.
 
-### 5. Session Locking, Real Titles / Rename, Settings Drawer & Global Overview
+### 5. Touched Files, Global Pin/Star/Archive & Custom Prompt Templates
+- **Touched Files (Collapsible)**: extracts the top 8 deduplicated files from real `edit_file` / `write_file` (**MOD**) and `read_file` (**READ**) `tool_calls` (modified-first + frequency sorted); click any file to open it directly via `com.google.antigravity/toggle-aux-pane` (`file:///...`, falling back to copying the path when unsupported).
 - **Deadlocked Session Lock**: excludes subagents from the session dropdown and defaults to the latest user session; once locked, background chats and spawned subagents never steal focus.
-- **Single-Source-of-Truth Real Titles & Synced Rename (`✎`)**: reads official Antigravity titles automatically (`ConversationService` when available, or local `~/.gemini/antigravity/annotations/<id>.pbtxt` with full UTF-8 protobuf decoding) so renames inside Antigravity always propagate into the plugin immediately. The `✎` rename button is shown only when `ConversationService` is available in the MCP server environment (`UpdateConversation`), guaranteeing true bidirectional consistency without split-brain local aliases.
-- **Settings Drawer (`⚙`)**: adjust warn/danger thresholds (`%`), auto-refresh interval (`3s` / `5s` / `10s` / `Manual`), and add/remove custom model reference limits directly in UI (persisted to `${PLUGIN_DATA}/state.json` and `${PLUGIN_DATA}/model-limits.json`).
+- **Single-Source-of-Truth Real Titles & Synced Rename (`✎`)**: reads official Antigravity titles automatically (`ConversationService` when available, or local `~/.gemini/antigravity/annotations/<id>.pbtxt` with full UTF-8 protobuf decoding) so renames inside Antigravity always propagate into the plugin immediately. The `✎` rename button and `global` overview **Pin / Star / Archive** controls appear only when `ConversationService` is available in the MCP server environment (`UpdateConversation`), guaranteeing true bidirectional consistency.
+- **Settings Drawer (`⚙`)**: adjust warn/danger thresholds (`%`), auto-refresh interval (`3s` / `5s` / `10s` / `Manual`), custom model reference limits, and **Quick Action Templates** (customize Draft Handoff & Lean Context prompts + up to 2 custom action slots triggering `sendMessage` or `updateModelContext`, with one-click Reset Defaults).
 - **Global Overview (`global` entrypoint)**: multi-column dashboard of all active conversations; clicking a card inspects its details while automatically hiding `message` / `updateModelContext` actions absent on the `global` surface.
 
 ## Installation
@@ -77,7 +78,7 @@ Open **Context** from the right sidebar `+` menu, or open **Context Monitor** fr
 
 ```bash
 pnpm run typecheck   # Strict TypeScript check
-pnpm run test        # 106 offline Vitest unit & integration tests
+pnpm run test        # 125 offline Vitest unit & integration tests
 pnpm run lint        # Biome lint & format check
 pnpm run build       # Build single-file UI + bundled MCP server
 pnpm run dev:sync    # Build and sync to ~/.gemini/config/plugins/agy-context-pane

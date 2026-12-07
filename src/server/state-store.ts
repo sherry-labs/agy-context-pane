@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ContextSnapshot, LocaleMode, PollIntervalMs, ThemeMode } from "../shared/types.js";
+import type {
+  ContextSnapshot,
+  CustomQuickAction,
+  LocaleMode,
+  PollIntervalMs,
+  PromptTemplates,
+  ThemeMode,
+} from "../shared/types.js";
 import { DEFAULT_ALERT_THRESHOLDS } from "./model-limits.js";
 
 export type PanePreferences = Pick<
@@ -13,7 +20,18 @@ export type PanePreferences = Pick<
   | "dangerThresholdPct"
   | "pollIntervalMs"
   | "sessionAliases"
+  | "promptTemplates"
 >;
+
+export type PanePreferencesPatch = Partial<
+  Omit<PanePreferences, "sessionAliases" | "promptTemplates">
+> & { promptTemplates?: Partial<PromptTemplates> };
+
+export const DEFAULT_PROMPT_TEMPLATES: PromptTemplates = {
+  handoffSummary: null,
+  leanContext: null,
+  customActions: [],
+};
 
 const DEFAULT_PREFERENCES: Readonly<PanePreferences> = {
   lockedConversationId: null,
@@ -23,6 +41,7 @@ const DEFAULT_PREFERENCES: Readonly<PanePreferences> = {
   dangerThresholdPct: DEFAULT_ALERT_THRESHOLDS.dangerPct,
   pollIntervalMs: 3000,
   sessionAliases: {},
+  promptTemplates: DEFAULT_PROMPT_TEMPLATES,
 };
 
 function isThemeMode(value: unknown): value is ThemeMode {
@@ -58,6 +77,52 @@ function readAliases(value: unknown): Record<string, string> {
   return Object.fromEntries(aliases);
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function readPromptText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  return Array.from(value.trim()).slice(0, maxLength).join("").trimEnd() || null;
+}
+
+function readCustomActions(value: unknown): CustomQuickAction[] {
+  const actions: CustomQuickAction[] = [];
+  if (!Array.isArray(value)) return actions;
+  for (const item of value) {
+    const action = asRecord(item);
+    const trigger = action?.trigger;
+    if (!action || (trigger !== "sendMessage" && trigger !== "updateModelContext")) continue;
+    const label = readPromptText(action.label, 32);
+    const prompt = readPromptText(action.prompt, 2000);
+    if (!label || !prompt) continue;
+    const id = typeof action.id === "string" ? action.id.trim() : "";
+    actions.push({ id: id || `slot-${actions.length + 1}`, label, prompt, trigger });
+    if (actions.length === 2) break;
+  }
+  return actions;
+}
+
+function readPromptTemplates(value: unknown, current = DEFAULT_PROMPT_TEMPLATES): PromptTemplates {
+  const templates = asRecord(value);
+  return {
+    handoffSummary:
+      templates?.handoffSummary === undefined
+        ? current.handoffSummary
+        : readPromptText(templates.handoffSummary, 2000),
+    leanContext:
+      templates?.leanContext === undefined
+        ? current.leanContext
+        : readPromptText(templates.leanContext, 1000),
+    customActions:
+      templates?.customActions === undefined
+        ? [...current.customActions]
+        : readCustomActions(templates.customActions),
+  };
+}
+
 export class StateStore {
   private readonly path: string;
 
@@ -67,11 +132,12 @@ export class StateStore {
 
   load(): PanePreferences {
     let sessionAliases: Record<string, string> = {};
+    let promptTemplates = readPromptTemplates(undefined);
     try {
-      const parsed: unknown = JSON.parse(readFileSync(this.path, "utf8"));
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const record = parsed as Record<string, unknown>;
+      const record = asRecord(JSON.parse(readFileSync(this.path, "utf8")));
+      if (record) {
         sessionAliases = readAliases(record.sessionAliases);
+        promptTemplates = readPromptTemplates(record.promptTemplates);
         const validLock =
           "lockedConversationId" in record &&
           (record.lockedConversationId === null || typeof record.lockedConversationId === "string");
@@ -98,13 +164,14 @@ export class StateStore {
               ? record.pollIntervalMs
               : DEFAULT_PREFERENCES.pollIntervalMs,
             sessionAliases,
+            promptTemplates,
           };
         }
       }
     } catch {
       // Preferences may be absent or unreadable.
     }
-    return { ...DEFAULT_PREFERENCES, sessionAliases };
+    return { ...DEFAULT_PREFERENCES, sessionAliases, promptTemplates };
   }
 
   setAlias(conversationId: string, alias: string | null): void {
@@ -121,14 +188,15 @@ export class StateStore {
     this.save(preferences);
   }
 
-  update(patch: Partial<Omit<PanePreferences, "sessionAliases">>): void {
+  update(patch: PanePreferencesPatch): void {
     if (
       patch.lockedConversationId === undefined &&
       patch.themeMode === undefined &&
       patch.localeMode === undefined &&
       patch.warnThresholdPct === undefined &&
       patch.dangerThresholdPct === undefined &&
-      patch.pollIntervalMs === undefined
+      patch.pollIntervalMs === undefined &&
+      patch.promptTemplates === undefined
     ) {
       return;
     }
@@ -159,6 +227,7 @@ export class StateStore {
       pollIntervalMs: isPollInterval(patch.pollIntervalMs)
         ? patch.pollIntervalMs
         : current.pollIntervalMs,
+      promptTemplates: readPromptTemplates(patch.promptTemplates, current.promptTemplates),
     };
     this.save(preferences);
   }

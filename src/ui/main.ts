@@ -11,12 +11,17 @@ import {
   buildLeanModeContextText,
   buildNewChatHandoffPrompt,
   formatMarkdownReport,
+  toFileUri,
 } from "../shared/report.js";
 import type {
   ContextSnapshot,
+  CustomActionTrigger,
+  CustomQuickAction,
   LocaleMode,
   PollIntervalMs,
+  PromptTemplates,
   ThemeMode,
+  TouchedFileEntry,
   TurnFlag,
   TurnRecord,
 } from "../shared/types.js";
@@ -39,6 +44,8 @@ let bridgeConnected = false;
 let pollInFlight = false;
 let prefSeq = 0;
 let timelineExpanded = false;
+let filesExpanded = false;
+let ledgerExpanded = false;
 let inspectedTurnIndex: number | null = null;
 let settingsOpen = false;
 let renameOpen = false;
@@ -46,6 +53,7 @@ let rescueExpanded = true;
 let leanModeAttached = false;
 let viewMode: "detail" | "overview" = "detail";
 let showOverviewSubagents = false;
+let showOverviewArchived = false;
 let feedbackTimerId: number | null = null;
 let toastTimerId: number | null = null;
 
@@ -70,8 +78,26 @@ const el = {
   limitModelInput: document.getElementById("limit-model-input") as HTMLInputElement,
   limitTokensInput: document.getElementById("limit-tokens-input") as HTMLInputElement,
   addLimitBtn: document.getElementById("add-limit-btn") as HTMLButtonElement,
+  settingsTemplatesTitle: document.getElementById("settings-templates-title") as HTMLElement,
+  settingsHandoffLabel: document.getElementById("settings-handoff-label") as HTMLElement,
+  settingsLeanLabel: document.getElementById("settings-lean-label") as HTMLElement,
+  tplHandoffInput: document.getElementById("tpl-handoff-input") as HTMLTextAreaElement,
+  tplLeanInput: document.getElementById("tpl-lean-input") as HTMLTextAreaElement,
+  slot1Title: document.getElementById("slot-1-title") as HTMLElement,
+  slot1Trigger: document.getElementById("slot-1-trigger") as HTMLSelectElement,
+  slot1Label: document.getElementById("slot-1-label") as HTMLInputElement,
+  slot1Prompt: document.getElementById("slot-1-prompt") as HTMLTextAreaElement,
+  slot2Title: document.getElementById("slot-2-title") as HTMLElement,
+  slot2Trigger: document.getElementById("slot-2-trigger") as HTMLSelectElement,
+  slot2Label: document.getElementById("slot-2-label") as HTMLInputElement,
+  slot2Prompt: document.getElementById("slot-2-prompt") as HTMLTextAreaElement,
+  saveTemplatesBtn: document.getElementById("save-templates-btn") as HTMLButtonElement,
+  resetTemplatesBtn: document.getElementById("reset-templates-btn") as HTMLButtonElement,
   overviewView: document.getElementById("overview-view") as HTMLElement,
   overviewTitle: document.getElementById("overview-title") as HTMLElement,
+  overviewArchivedWrap: document.getElementById("overview-archived-wrap") as HTMLElement,
+  overviewArchivedToggle: document.getElementById("overview-archived-toggle") as HTMLInputElement,
+  overviewArchivedLabel: document.getElementById("overview-archived-label") as HTMLElement,
   overviewSubagentToggle: document.getElementById("overview-subagent-toggle") as HTMLInputElement,
   overviewSubagentLabel: document.getElementById("overview-subagent-label") as HTMLElement,
   overviewRefreshBtn: document.getElementById("overview-refresh-btn") as HTMLButtonElement,
@@ -116,6 +142,7 @@ const el = {
   actCompact: document.getElementById("act-compact") as HTMLButtonElement,
   actOpenLog: document.getElementById("act-open-log") as HTMLButtonElement,
   actCopyReport: document.getElementById("act-copy-report") as HTMLButtonElement,
+  customActionsMount: document.getElementById("custom-actions-mount") as HTMLElement,
   cacheLabel: document.getElementById("cache-label") as HTMLElement,
   cachePctVal: document.getElementById("cache-pct-val") as HTMLElement,
   cacheSub: document.getElementById("cache-sub") as HTMLElement,
@@ -129,8 +156,16 @@ const el = {
   trendChart: document.getElementById("trend-chart") as HTMLElement,
   trendInspector: document.getElementById("trend-inspector") as HTMLElement,
   timelineList: document.getElementById("timeline-list") as HTMLElement,
+  filesCard: document.getElementById("files-card") as HTMLElement,
+  filesTitle: document.getElementById("files-title") as HTMLElement,
+  filesCount: document.getElementById("files-count") as HTMLElement,
+  filesToggleBtn: document.getElementById("files-toggle-btn") as HTMLButtonElement,
+  filesList: document.getElementById("files-list") as HTMLElement,
   ledgerCard: document.getElementById("ledger-card") as HTMLElement,
   ledgerTitle: document.getElementById("ledger-title") as HTMLElement,
+  ledgerSummary: document.getElementById("ledger-summary") as HTMLElement,
+  ledgerToggleBtn: document.getElementById("ledger-toggle-btn") as HTMLButtonElement,
+  ledgerBody: document.getElementById("ledger-body") as HTMLElement,
   ledgerFacts: document.getElementById("ledger-facts") as HTMLElement,
   ledgerInLabel: document.getElementById("ledger-in-label") as HTMLElement,
   ledgerInVal: document.getElementById("ledger-in-val") as HTMLElement,
@@ -186,12 +221,6 @@ function fmtTime(iso: string): string {
   return date.toTimeString().slice(0, 8);
 }
 
-function toFileUri(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, "/");
-  const prefixed = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return `file://${encodeURI(prefixed)}`;
-}
-
 async function copyToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -215,6 +244,30 @@ async function copyToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function openFileInPaneOrCopy(
+  filePath: string,
+  openedMsg: string,
+  copiedMsg: string,
+): Promise<void> {
+  if (bridgeConnected && !isGlobalSurface()) {
+    try {
+      const req = {
+        method: "com.google.antigravity/toggle-aux-pane",
+        params: { tabType: "fileView", uri: toFileUri(filePath) },
+      } as unknown as Parameters<App["request"]>[0];
+      const res = await app.request(req, TOGGLE_AUX_PANE_RESULT);
+      if (!res.isError) {
+        showToast(openedMsg);
+        return;
+      }
+    } catch {
+      // Fallback to copying path when toggle-aux-pane is unsupported (-32601).
+    }
+  }
+  const ok = await copyToClipboard(filePath);
+  showToast(ok ? copiedMsg : strings().toastActionFailed, !ok);
 }
 
 function showToast(message: string, isError = false): void {
@@ -280,6 +333,13 @@ function applyEffectiveTheme(): void {
   }
 }
 
+function applyTriggerOptionLabels(select: HTMLSelectElement, s: LocaleStrings): void {
+  for (const opt of Array.from(select.options)) {
+    if (opt.value === "sendMessage") opt.textContent = s.settingsTriggerMessage;
+    if (opt.value === "updateModelContext") opt.textContent = s.settingsTriggerContext;
+  }
+}
+
 function applyEffectiveLocale(): void {
   const resolved = currentLocale();
   document.documentElement.lang = resolved;
@@ -297,7 +357,25 @@ function applyEffectiveLocale(): void {
   el.limitModelInput.placeholder = s.settingsModelPlaceholder;
   el.limitTokensInput.placeholder = s.settingsLimitPlaceholder;
   el.addLimitBtn.textContent = s.settingsAddBtn;
+  el.settingsTemplatesTitle.textContent = s.settingsTemplatesTitle;
+  el.settingsHandoffLabel.textContent = s.settingsHandoffLabel;
+  el.settingsLeanLabel.textContent = s.settingsLeanLabel;
+  el.tplHandoffInput.placeholder = buildHandoffSummaryRequest(resolved);
+  el.tplLeanInput.placeholder = latestSnapshot
+    ? buildLeanModeContextText(latestSnapshot, resolved)
+    : s.settingsLeanLabel;
+  el.slot1Title.textContent = `${s.settingsSlotTitle} 1`;
+  el.slot2Title.textContent = `${s.settingsSlotTitle} 2`;
+  el.slot1Label.placeholder = s.settingsSlotLabelPlaceholder;
+  el.slot2Label.placeholder = s.settingsSlotLabelPlaceholder;
+  el.slot1Prompt.placeholder = s.settingsSlotPromptPlaceholder;
+  el.slot2Prompt.placeholder = s.settingsSlotPromptPlaceholder;
+  applyTriggerOptionLabels(el.slot1Trigger, s);
+  applyTriggerOptionLabels(el.slot2Trigger, s);
+  el.saveTemplatesBtn.textContent = s.settingsSaveBtn;
+  el.resetTemplatesBtn.textContent = s.settingsResetTemplates;
   el.overviewTitle.textContent = s.overviewTitle;
+  el.overviewArchivedLabel.textContent = s.overviewShowArchived;
   el.overviewSubagentLabel.textContent = s.overviewShowSubagents;
   el.overviewEmptyText.textContent = s.overviewEmpty;
   el.overviewBtn.textContent = s.overviewBtn;
@@ -316,7 +394,10 @@ function applyEffectiveLocale(): void {
   el.actCopyReport.textContent = s.rescueCopyReport;
   el.trendTitle.textContent = s.trendTitle;
   el.timelineToggleBtn.textContent = timelineExpanded ? s.timelineToggleHide : s.timelineToggleShow;
+  el.filesTitle.textContent = s.filesTitle;
+  el.filesToggleBtn.textContent = filesExpanded ? s.filesToggleHide : s.filesToggleShow;
   el.ledgerTitle.textContent = s.ledgerTitle;
+  el.ledgerToggleBtn.textContent = ledgerExpanded ? s.ledgerToggleHide : s.ledgerToggleShow;
   el.ledgerInLabel.textContent = s.ledgerInputAdded;
   el.ledgerCacheLabel.textContent = s.ledgerCacheRead;
   el.ledgerOutLabel.textContent = s.ledgerOutputTotal;
@@ -368,20 +449,59 @@ function renderViewChrome(): void {
   el.backOverviewBtn.classList.toggle("hidden", inOverview || !isGlobalSurface());
 }
 
+async function toggleAnnotation(
+  conversationId: string,
+  patch: { pinned?: boolean; starred?: boolean; archived?: boolean },
+  successToast: string,
+): Promise<void> {
+  if (!bridgeConnected) return;
+  const seq = ++prefSeq;
+  try {
+    const res = await app.callServerTool({
+      name: "update_conversation_annotations",
+      arguments: { conversationId, ...patch },
+    });
+    const payload = res.structuredContent as (ContextSnapshot & { updated?: boolean }) | undefined;
+    if (payload && seq === prefSeq) {
+      renderSnapshot(payload);
+      showToast(payload.updated ? successToast : strings().toastActionFailed, !payload.updated);
+    }
+  } catch {
+    showToast(strings().toastActionFailed, true);
+  }
+}
+
 function renderOverview(snapshot: ContextSnapshot, s: LocaleStrings): void {
-  const list = snapshot.sessions.filter((item) => showOverviewSubagents || !item.isSubagent);
+  const apiReady = snapshot.conversationApiAvailable;
+  el.overviewArchivedWrap.classList.toggle("hidden", !apiReady);
+
+  const list = snapshot.sessions
+    .filter(
+      (item) =>
+        (showOverviewSubagents || !item.isSubagent) && (showOverviewArchived || !item.archived),
+    )
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
+
   el.overviewGrid.replaceChildren();
   el.overviewEmpty.classList.toggle("hidden", list.length > 0);
   if (list.length === 0) return;
 
   for (const item of list) {
-    const card = document.createElement("button");
-    card.type = "button";
-    card.className = "ov-card";
-    card.addEventListener("click", () => {
+    const card = document.createElement("div");
+    card.className = `ov-card${item.archived ? " archived" : ""}`;
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    const openDetail = () => {
       viewMode = "detail";
       renderViewChrome();
       void updatePreferences({ lockedConversationId: item.conversationId });
+    };
+    card.addEventListener("click", openDetail);
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openDetail();
+      }
     });
 
     const top = document.createElement("div");
@@ -390,9 +510,64 @@ function renderOverview(snapshot: ContextSnapshot, s: LocaleStrings): void {
     titleWrap.className = "ov-title";
     titleWrap.textContent = `${item.isSubagent ? `${s.subagentTag} ` : ""}${item.title}`;
     titleWrap.title = item.title;
+    top.append(titleWrap);
+
+    if (apiReady) {
+      const actions = document.createElement("div");
+      actions.className = "ov-card-actions";
+
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = `ov-act-btn${item.pinned ? " on" : ""}`;
+      pinBtn.dataset.ovAct = "pin";
+      pinBtn.textContent = "📌";
+      pinBtn.title = s.overviewPinTitle;
+      pinBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void toggleAnnotation(
+          item.conversationId,
+          { pinned: !item.pinned },
+          item.pinned ? s.toastUnpinned : s.toastPinned,
+        );
+      });
+
+      const starBtn = document.createElement("button");
+      starBtn.type = "button";
+      starBtn.className = `ov-act-btn${item.starred ? " on" : ""}`;
+      starBtn.dataset.ovAct = "star";
+      starBtn.textContent = item.starred ? "★" : "☆";
+      starBtn.title = s.overviewStarTitle;
+      starBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void toggleAnnotation(
+          item.conversationId,
+          { starred: !item.starred },
+          item.starred ? s.toastUnstarred : s.toastStarred,
+        );
+      });
+
+      const archBtn = document.createElement("button");
+      archBtn.type = "button";
+      archBtn.className = `ov-act-btn${item.archived ? " on" : ""}`;
+      archBtn.dataset.ovAct = "archive";
+      archBtn.textContent = "🗄";
+      archBtn.title = item.archived ? s.overviewUnarchiveTitle : s.overviewArchiveTitle;
+      archBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void toggleAnnotation(
+          item.conversationId,
+          { archived: !item.archived },
+          item.archived ? s.toastUnarchived : s.toastArchived,
+        );
+      });
+
+      actions.append(pinBtn, starBtn, archBtn);
+      top.append(actions);
+    }
+
     const dot = document.createElement("span");
     dot.className = `brand-dot ${item.alertLevel}`;
-    top.append(titleWrap, dot);
+    top.append(dot);
 
     const meta = document.createElement("div");
     meta.className = "ov-meta";
@@ -430,6 +605,32 @@ function renderOverview(snapshot: ContextSnapshot, s: LocaleStrings): void {
   }
 }
 
+async function runCustomQuickAction(action: CustomQuickAction): Promise<void> {
+  if (action.trigger === "sendMessage") {
+    if (!hasMessageCap()) return;
+    try {
+      const res = await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text: action.prompt }],
+      });
+      showToast(
+        res.isError ? strings().toastActionFailed : strings().toastCustomSent,
+        Boolean(res.isError),
+      );
+    } catch {
+      showToast(strings().toastActionFailed, true);
+    }
+    return;
+  }
+  if (!hasContextCap()) return;
+  try {
+    await app.updateModelContext({ content: [{ type: "text", text: action.prompt }] });
+    showToast(strings().toastCustomAttached);
+  } catch {
+    showToast(strings().toastActionFailed, true);
+  }
+}
+
 function renderRescueBar(snapshot: ContextSnapshot, s: LocaleStrings): void {
   const level = snapshot.modelLimit?.alertLevel ?? "unknown";
   const cacheDrop = snapshot.latestTurn?.flags.includes("cache_drop") ?? false;
@@ -456,6 +657,22 @@ function renderRescueBar(snapshot: ContextSnapshot, s: LocaleStrings): void {
   el.actLean.className = `rescue-btn${canCtx ? "" : " hidden"}${leanModeAttached ? " active-pill" : urgent ? " highlight-warn" : ""}`;
   el.actLean.textContent = leanModeAttached ? s.rescueLeanOff : s.rescueLeanOn;
   el.actCompact.className = `rescue-btn${level === "danger" ? " highlight-danger" : ""}`;
+
+  el.customActionsMount.replaceChildren();
+  const actions = snapshot.promptTemplates?.customActions ?? [];
+  for (const action of actions) {
+    const allowed = action.trigger === "sendMessage" ? canMsg : canCtx;
+    if (!allowed) continue;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rescue-btn custom-slot-btn";
+    btn.textContent = action.label;
+    btn.title = action.prompt;
+    btn.addEventListener("click", () => {
+      void runCustomQuickAction(action);
+    });
+    el.customActionsMount.append(btn);
+  }
 }
 
 function renderSessionSelector(snapshot: ContextSnapshot, s: LocaleStrings): void {
@@ -503,6 +720,28 @@ function renderSettingsControls(snapshot: ContextSnapshot, s: LocaleStrings): vo
   }
   for (const btn of pollButtons) {
     btn.classList.toggle("active", Number(btn.dataset.poll) === snapshot.pollIntervalMs);
+  }
+
+  const tpl = snapshot.promptTemplates;
+  if (tpl) {
+    if (document.activeElement !== el.tplHandoffInput) {
+      el.tplHandoffInput.value = tpl.handoffSummary ?? "";
+    }
+    if (document.activeElement !== el.tplLeanInput) {
+      el.tplLeanInput.value = tpl.leanContext ?? "";
+    }
+    const slot1 = tpl.customActions[0];
+    if (document.activeElement !== el.slot1Label) el.slot1Label.value = slot1?.label ?? "";
+    if (document.activeElement !== el.slot1Prompt) el.slot1Prompt.value = slot1?.prompt ?? "";
+    if (document.activeElement !== el.slot1Trigger) {
+      el.slot1Trigger.value = slot1?.trigger ?? "sendMessage";
+    }
+    const slot2 = tpl.customActions[1];
+    if (document.activeElement !== el.slot2Label) el.slot2Label.value = slot2?.label ?? "";
+    if (document.activeElement !== el.slot2Prompt) el.slot2Prompt.value = slot2?.prompt ?? "";
+    if (document.activeElement !== el.slot2Trigger) {
+      el.slot2Trigger.value = slot2?.trigger ?? "updateModelContext";
+    }
   }
 
   el.customLimitsList.replaceChildren();
@@ -654,6 +893,44 @@ function renderTrendAndTimeline(turns: readonly TurnRecord[], s: LocaleStrings):
   renderTimeline(turns, s);
 }
 
+function renderTouchedFiles(files: readonly TouchedFileEntry[], s: LocaleStrings): void {
+  if (files.length === 0) {
+    el.filesCard.classList.add("hidden");
+    return;
+  }
+  el.filesCard.classList.remove("hidden");
+  el.filesCount.textContent = String(files.length);
+  el.filesToggleBtn.textContent = filesExpanded ? s.filesToggleHide : s.filesToggleShow;
+  el.filesList.classList.toggle("hidden", !filesExpanded);
+  if (!filesExpanded) return;
+
+  el.filesList.replaceChildren();
+  for (const file of files) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "file-row";
+    row.title = file.path;
+    row.addEventListener("click", () => {
+      void openFileInPaneOrCopy(file.path, s.toastFileOpened, s.toastFilePathCopied);
+    });
+
+    const badge = document.createElement("span");
+    badge.className = `file-kind ${file.kind}`;
+    badge.textContent = file.kind === "modified" ? s.fileKindMod : s.fileKindRead;
+
+    const name = document.createElement("span");
+    name.className = "file-name";
+    name.textContent = file.basename;
+
+    const ops = document.createElement("span");
+    ops.className = "file-ops";
+    ops.textContent = `×${file.totalOps}`;
+
+    row.append(badge, name, ops);
+    el.filesList.append(row);
+  }
+}
+
 function renderLedger(snapshot: ContextSnapshot, s: LocaleStrings): void {
   const ledger = snapshot.ledger;
   if (!ledger || ledger.turnCount === 0) {
@@ -661,6 +938,11 @@ function renderLedger(snapshot: ContextSnapshot, s: LocaleStrings): void {
     return;
   }
   el.ledgerCard.classList.remove("hidden");
+  el.ledgerSummary.textContent = `${fmtCompact(ledger.totalInputAdded)} · ${ledger.avgCacheRatioPct.toFixed(0)}%`;
+  el.ledgerToggleBtn.textContent = ledgerExpanded ? s.ledgerToggleHide : s.ledgerToggleShow;
+  el.ledgerBody.classList.toggle("hidden", !ledgerExpanded);
+  if (!ledgerExpanded) return;
+
   el.ledgerInVal.textContent = fmtCompact(ledger.totalInputAdded);
   el.ledgerInVal.title = fmtNum(ledger.totalInputAdded);
   el.ledgerCacheVal.textContent = fmtCompact(ledger.totalCacheRead);
@@ -802,6 +1084,7 @@ function renderSnapshot(snapshot: ContextSnapshot): void {
   }
   el.trendMeta.textContent = `${snapshot.recentTurns.length} / ${session.turnCount} ${s.turnsUnit}`;
   renderTrendAndTimeline(snapshot.recentTurns, s);
+  renderTouchedFiles(snapshot.touchedFiles ?? [], s);
   renderLedger(snapshot, s);
 }
 
@@ -838,8 +1121,9 @@ async function updatePreferences(
     dangerThresholdPct?: number;
     pollIntervalMs?: PollIntervalMs;
     customModelLimits?: Record<string, number>;
+    promptTemplates?: PromptTemplates;
   },
-  showSaved = false,
+  feedbackText?: string | boolean,
 ): Promise<void> {
   if (!bridgeConnected) return;
   const seq = ++prefSeq;
@@ -851,7 +1135,11 @@ async function updatePreferences(
     const snapshot = res.structuredContent as ContextSnapshot | undefined;
     if (snapshot && seq === prefSeq) {
       renderSnapshot(snapshot);
-      if (showSaved) showSettingsFeedback(strings().settingsSavedToast);
+      if (feedbackText) {
+        showSettingsFeedback(
+          typeof feedbackText === "string" ? feedbackText : strings().settingsSavedToast,
+        );
+      }
     }
   } catch {
     // Ignore if running outside host bridge.
@@ -882,6 +1170,34 @@ async function submitRename(): Promise<void> {
   } catch {
     showToast(strings().toastActionFailed, true);
   }
+}
+
+function collectTemplatesFromForm(): PromptTemplates {
+  const customActions: CustomQuickAction[] = [];
+  const slots = [
+    {
+      id: "slot-1",
+      label: el.slot1Label.value.trim(),
+      prompt: el.slot1Prompt.value.trim(),
+      trigger: el.slot1Trigger.value as CustomActionTrigger,
+    },
+    {
+      id: "slot-2",
+      label: el.slot2Label.value.trim(),
+      prompt: el.slot2Prompt.value.trim(),
+      trigger: el.slot2Trigger.value as CustomActionTrigger,
+    },
+  ];
+  for (const slot of slots) {
+    if (slot.label && slot.prompt) {
+      customActions.push(slot);
+    }
+  }
+  return {
+    handoffSummary: el.tplHandoffInput.value.trim() || null,
+    leanContext: el.tplLeanInput.value.trim() || null,
+    customActions,
+  };
 }
 
 el.settingsBtn.addEventListener("click", () => {
@@ -928,6 +1244,23 @@ el.addLimitBtn.addEventListener("click", () => {
   void updatePreferences({ customModelLimits: next }, true);
 });
 
+el.saveTemplatesBtn.addEventListener("click", () => {
+  void updatePreferences({ promptTemplates: collectTemplatesFromForm() }, true);
+});
+
+el.resetTemplatesBtn.addEventListener("click", () => {
+  el.tplHandoffInput.value = "";
+  el.tplLeanInput.value = "";
+  el.slot1Label.value = "";
+  el.slot1Prompt.value = "";
+  el.slot2Label.value = "";
+  el.slot2Prompt.value = "";
+  void updatePreferences(
+    { promptTemplates: { handoffSummary: null, leanContext: null, customActions: [] } },
+    strings().settingsTemplatesResetToast,
+  );
+});
+
 el.overviewBtn.addEventListener("click", () => {
   viewMode = "overview";
   renderViewChrome();
@@ -942,6 +1275,11 @@ el.backOverviewBtn.addEventListener("click", () => {
 
 el.overviewSubagentToggle.addEventListener("change", () => {
   showOverviewSubagents = el.overviewSubagentToggle.checked;
+  if (latestSnapshot) renderOverview(latestSnapshot, strings());
+});
+
+el.overviewArchivedToggle.addEventListener("change", () => {
+  showOverviewArchived = el.overviewArchivedToggle.checked;
   if (latestSnapshot) renderOverview(latestSnapshot, strings());
 });
 
@@ -986,10 +1324,13 @@ el.rescueToggleBtn.addEventListener("click", () => {
 
 el.actHandoff.addEventListener("click", async () => {
   if (!hasMessageCap()) return;
+  const text =
+    latestSnapshot?.promptTemplates?.handoffSummary?.trim() ||
+    buildHandoffSummaryRequest(currentLocale());
   try {
     const res = await app.sendMessage({
       role: "user",
-      content: [{ type: "text", text: buildHandoffSummaryRequest(currentLocale()) }],
+      content: [{ type: "text", text }],
     });
     if (res.isError) {
       showToast(strings().toastActionFailed, true);
@@ -1030,11 +1371,10 @@ el.actLean.addEventListener("click", async () => {
       leanModeAttached = false;
       showToast(strings().toastLeanCleared);
     } else {
-      await app.updateModelContext({
-        content: [
-          { type: "text", text: buildLeanModeContextText(latestSnapshot, currentLocale()) },
-        ],
-      });
+      const text =
+        latestSnapshot.promptTemplates?.leanContext?.trim() ||
+        buildLeanModeContextText(latestSnapshot, currentLocale());
+      await app.updateModelContext({ content: [{ type: "text", text }] });
       leanModeAttached = true;
       showToast(strings().toastLeanAttached);
     }
@@ -1066,21 +1406,7 @@ el.actCompact.addEventListener("click", async () => {
 el.actOpenLog.addEventListener("click", async () => {
   const path = latestSnapshot?.activeTranscriptPath;
   if (!path) return;
-  try {
-    const req = {
-      method: "com.google.antigravity/toggle-aux-pane",
-      params: { tabType: "fileView", uri: toFileUri(path) },
-    } as unknown as Parameters<App["request"]>[0];
-    const res = await app.request(req, TOGGLE_AUX_PANE_RESULT);
-    if (!res.isError) {
-      showToast(strings().toastLogOpened);
-      return;
-    }
-  } catch {
-    // Fallback to copying file path when toggle-aux-pane is unavailable (-32601 or global view).
-  }
-  const ok = await copyToClipboard(path);
-  showToast(ok ? strings().toastLogPathCopied : strings().toastActionFailed, !ok);
+  await openFileInPaneOrCopy(path, strings().toastLogOpened, strings().toastLogPathCopied);
 });
 
 el.actCopyReport.addEventListener("click", async () => {
@@ -1092,9 +1418,17 @@ el.actCopyReport.addEventListener("click", async () => {
 
 el.timelineToggleBtn.addEventListener("click", () => {
   timelineExpanded = !timelineExpanded;
-  if (latestSnapshot) {
-    renderTrendAndTimeline(latestSnapshot.recentTurns, strings());
-  }
+  if (latestSnapshot) renderTrendAndTimeline(latestSnapshot.recentTurns, strings());
+});
+
+el.filesToggleBtn.addEventListener("click", () => {
+  filesExpanded = !filesExpanded;
+  if (latestSnapshot) renderTouchedFiles(latestSnapshot.touchedFiles ?? [], strings());
+});
+
+el.ledgerToggleBtn.addEventListener("click", () => {
+  ledgerExpanded = !ledgerExpanded;
+  if (latestSnapshot) renderLedger(latestSnapshot, strings());
 });
 
 el.trendChart.addEventListener("mouseover", (event) => {
