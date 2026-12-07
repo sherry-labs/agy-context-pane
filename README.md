@@ -49,7 +49,7 @@ Automatically stays compact on healthy sessions (`< warn%`) and expands with hig
 
 ### 5. Session Locking, Real Titles / Rename, Settings Drawer & Global Overview
 - **Deadlocked Session Lock**: defaults to the latest user session (deprioritizing transient subagents); once locked, background chats and spawned subagents never steal focus.
-- **Real Titles & Inline Rename (`✎`)**: automatically uses official `product.v1.ConversationService` (`annotations.title > state.summary`, `UpdateConversation` sync) when `ANTIGRAVITY_LS_ADDRESS` & `ANTIGRAVITY_CSRF_TOKEN` are present, and gracefully degrades to `[project-name]` + persistent local aliases (`${PLUGIN_DATA}/state.json`) when MCP subprocesses omit those variables.
+- **Real Titles & Inline Rename (`✎`)**: reads official Antigravity titles automatically (`ConversationService` when available, or local `~/.gemini/antigravity/annotations/<id>.pbtxt` with full UTF-8 protobuf decoding), with one-click rename (`UpdateConversation` when available, or persistent local aliases in `${PLUGIN_DATA}/state.json`).
 - **Settings Drawer (`⚙`)**: adjust warn/danger thresholds (`%`), auto-refresh interval (`3s` / `5s` / `10s` / `Manual`), and add/remove custom model reference limits directly in UI (persisted to `${PLUGIN_DATA}/state.json` and `${PLUGIN_DATA}/model-limits.json`).
 - **Global Overview (`global` entrypoint)**: multi-column dashboard of all active conversations; clicking a card inspects its details while automatically hiding `message` / `updateModelContext` actions absent on the `global` surface.
 
@@ -77,7 +77,7 @@ Open **Context** from the right sidebar `+` menu, or open **Context Monitor** fr
 
 ```bash
 pnpm run typecheck   # Strict TypeScript check
-pnpm run test        # 104 offline Vitest unit & integration tests
+pnpm run test        # 106 offline Vitest unit & integration tests
 pnpm run lint        # Biome lint & format check
 pnpm run build       # Build single-file UI + bundled MCP server
 pnpm run dev:sync    # Build and sync to ~/.gemini/config/plugins/agy-context-pane

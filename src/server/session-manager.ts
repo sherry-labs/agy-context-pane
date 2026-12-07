@@ -7,6 +7,7 @@ import type {
   SessionSummary,
   TurnRecord,
 } from "../shared/types.js";
+import { readLocalAnnotationTitle } from "./annotation-reader.js";
 import { ConversationApiClient, type ConversationApiMeta } from "./conversation-api.js";
 import {
   computeModelLimitInfo,
@@ -207,11 +208,23 @@ export class SessionManager {
         const alias = Object.hasOwn(sessionAliases, conversationId)
           ? sessionAliases[conversationId]
           : undefined;
+        const annotationTitle =
+          apiTitle || alias
+            ? null
+            : readLocalAnnotationTitle(this.options.brainDir, conversationId);
         const { projectName, firstUserTitle } = state;
         const transcriptTitle =
           projectName && firstUserTitle
             ? `[${projectName}] ${firstUserTitle}`
             : (firstUserTitle ?? `${isSubagent ? "Subagent" : "Session"} ${shortId}`);
+        const resolvedTitle = apiTitle || alias || annotationTitle || transcriptTitle;
+        const titleSource = apiTitle
+          ? "api"
+          : alias
+            ? "alias"
+            : annotationTitle
+              ? "annotation"
+              : "transcript";
         const lastUpdatedAt = latestTurn.createdAt;
         const timestamp = Date.parse(lastUpdatedAt);
         const modelLimit = computeModelLimitInfo(
@@ -225,8 +238,8 @@ export class SessionManager {
           summary: {
             conversationId,
             shortId,
-            title: apiTitle || alias || transcriptTitle,
-            titleSource: apiTitle ? "api" : alias ? "alias" : "transcript",
+            title: resolvedTitle,
+            titleSource,
             projectName,
             isSubagent,
             lastUpdatedAt,

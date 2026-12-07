@@ -48,7 +48,7 @@
 
 ### 5. 防抢屏锁定、标题重命名、设置抽屉与全局总览页
 - **死锁会话防抢屏**：默认跟踪最近活跃的用户对话（自动避让子代理）；锁定后后台对话与子代理均不会跳屏。
-- **真实标题与一键重命名（`✎`）**：若 MCP 进程注入了 `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN`，自动经官方 `product.v1.ConversationService` 获取真实标题并同步重命名；若未注入，自动优雅降级为 `[项目名]` 前缀 + 持久化本地自定义备注名（`${PLUGIN_DATA}/state.json`）。
+- **真实标题与一键重命名（`✎`）**：自动读取 Antigravity 官方真实对话标题（优先 `ConversationService`，无环境变量时自动只读解析本机 `~/.gemini/antigravity/annotations/<id>.pbtxt` 并完整解码 UTF-8 中文转义），同时支持一键重命名（支持 API 时同步修改真实标题，否则保存持久化本地备注名至 `${PLUGIN_DATA}/state.json`）。
 - **轻量设置抽屉（`⚙`）**：直接在面板中修改黄/红灯阈值、自动刷新间隔（`3s` / `5s` / `10s` / `手动`）以及自定义/新增任意模型参考上限（实时持久化至 `${PLUGIN_DATA}`）。
 - **全局对话总览页（`global` 入口）**：一屏卡片网格浏览所有近期活跃对话的标题、模型、进度条与最后活跃时间，点击卡片直接进入详情（在 `global` 视图下自动隐藏依赖 `message` / `updateModelContext` 的按钮）。
 
@@ -76,7 +76,7 @@ pnpm run dev:sync
 
 ```bash
 pnpm run typecheck   # TypeScript 严格类型检查
-pnpm run test        # 104 个离线 Vitest 单元与集成测试
+pnpm run test        # 106 个离线 Vitest 单元与集成测试
 pnpm run lint        # Biome 代码检查与格式化校验
 pnpm run build       # 构建单文件 UI 与打包 MCP Server
 pnpm run dev:sync    # 构建并同步至本机 Antigravity 插件目录

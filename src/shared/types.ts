@@ -12,7 +12,7 @@ export type AlertLevel = "ok" | "warn" | "danger" | "unknown";
 
 export type SelectionMode = "latest" | "locked";
 
-export type TitleSource = "api" | "alias" | "transcript";
+export type TitleSource = "api" | "annotation" | "alias" | "transcript";
 
 export interface ToolCallSummary {
   name: string;
