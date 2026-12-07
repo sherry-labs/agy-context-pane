@@ -1,0 +1,12 @@
+{
+  "name": "agy-context-pane",
+  "displayName": "Context Monitor",
+  "version": "0.1.0",
+  "description": "Native Antigravity sidebar MCP App that monitors live context window usage, prompt cache hit rate, and turn-by-turn token deltas from official local transcripts.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Context Monitor side pane",
+    "Check my current conversation context window usage",
+    "Show prompt cache efficiency for the active session"
+  ]
+}

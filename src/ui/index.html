@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Context Monitor</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="app" class="pane">
+      <header class="pane-header">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span class="brand-title">Context Monitor</span>
+        </div>
+        <fieldset class="theme-capsule" aria-label="Theme mode">
+          <button type="button" class="theme-btn" data-theme="auto">自动</button>
+          <button type="button" class="theme-btn" data-theme="dark">深色</button>
+          <button type="button" class="theme-btn" data-theme="light">浅色</button>
+        </fieldset>
+      </header>
+
+      <section class="card" id="status-card">
+        <div class="card-label">Host Theme Sync</div>
+        <div class="status-grid">
+          <div class="kv">
+            <span class="k">Bridge</span>
+            <span class="v" id="bridge-status">Connecting...</span>
+          </div>
+          <div class="kv">
+            <span class="k">Host Theme</span>
+            <span class="v" id="host-theme">unknown</span>
+          </div>
+          <div class="kv">
+            <span class="k">Active Theme</span>
+            <span class="v" id="active-theme">auto</span>
+          </div>
+          <div class="kv">
+            <span class="k">Host CSS Vars</span>
+            <span class="v" id="host-vars-count">0</span>
+          </div>
+        </div>
+        <p class="hint" id="shell-message">Milestone 0 minimal side-pane shell initialized.</p>
+      </section>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
