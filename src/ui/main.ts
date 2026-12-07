@@ -83,13 +83,13 @@ function fmtTime(iso: string): string {
 
 function applyEffectiveTheme(): void {
   const root = document.documentElement;
-  if (themeMode === "auto") {
+  const effective = themeMode === "auto" ? hostTheme : themeMode;
+  if (themeMode === "auto" || themeMode === hostTheme) {
     root.removeAttribute("data-theme-override");
-    applyDocumentTheme(hostTheme);
   } else {
     root.setAttribute("data-theme-override", themeMode);
-    applyDocumentTheme(themeMode);
   }
+  applyDocumentTheme(effective);
   for (const btn of themeButtons) {
     btn.classList.toggle("active", btn.dataset.theme === themeMode);
   }

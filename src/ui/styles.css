@@ -1,10 +1,11 @@
 :root {
+  color-scheme: light;
   --pane-bg: var(--color-background-primary, #ffffff);
-  --pane-surface: var(--color-background-secondary, #f4f6f8);
-  --pane-surface-hover: var(--color-background-tertiary, #e8edf3);
-  --pane-text: var(--color-text-primary, #171b21);
-  --pane-text-muted: var(--color-text-secondary, #5b6573);
-  --pane-border: var(--color-border-primary, #dce2ea);
+  --pane-surface: var(--color-background-secondary, #f5f5f5);
+  --pane-surface-hover: var(--color-background-tertiary, #eaeaea);
+  --pane-text: var(--color-text-primary, #1a1a1a);
+  --pane-text-muted: var(--color-text-secondary, #636363);
+  --pane-border: var(--color-border-primary, #e0e0e0);
   --pane-accent: var(--color-text-info, #2563eb);
   --pane-accent-soft: var(--color-background-info, rgba(37, 99, 235, 0.12));
   --pane-ok: var(--color-text-success, #16a34a);
@@ -16,12 +17,13 @@
 }
 
 :root[data-theme="dark"] {
-  --pane-bg: var(--color-background-primary, #14171c);
-  --pane-surface: var(--color-background-secondary, #1c2129);
-  --pane-surface-hover: var(--color-background-tertiary, #272e3a);
-  --pane-text: var(--color-text-primary, #eef2f7);
-  --pane-text-muted: var(--color-text-secondary, #97a3b4);
-  --pane-border: var(--color-border-primary, #2c3543);
+  color-scheme: dark;
+  --pane-bg: var(--color-background-primary, #181818);
+  --pane-surface: var(--color-background-secondary, #212121);
+  --pane-surface-hover: var(--color-background-tertiary, #2c2c2c);
+  --pane-text: var(--color-text-primary, #ededed);
+  --pane-text-muted: var(--color-text-secondary, #9b9b9b);
+  --pane-border: var(--color-border-primary, #323232);
   --pane-accent: var(--color-text-info, #60a5fa);
   --pane-accent-soft: var(--color-background-info, rgba(96, 165, 250, 0.16));
   --pane-ok: var(--color-text-success, #22c55e);
@@ -33,12 +35,12 @@
 
 :root[data-theme-override="dark"] {
   color-scheme: dark;
-  --pane-bg: #14171c;
-  --pane-surface: #1c2129;
-  --pane-surface-hover: #272e3a;
-  --pane-text: #eef2f7;
-  --pane-text-muted: #97a3b4;
-  --pane-border: #2c3543;
+  --pane-bg: #181818;
+  --pane-surface: #212121;
+  --pane-surface-hover: #2c2c2c;
+  --pane-text: #ededed;
+  --pane-text-muted: #9b9b9b;
+  --pane-border: #323232;
   --pane-accent: #60a5fa;
   --pane-accent-soft: rgba(96, 165, 250, 0.16);
   --pane-ok: #22c55e;
@@ -51,11 +53,11 @@
 :root[data-theme-override="light"] {
   color-scheme: light;
   --pane-bg: #ffffff;
-  --pane-surface: #f4f6f8;
-  --pane-surface-hover: #e8edf3;
-  --pane-text: #171b21;
-  --pane-text-muted: #5b6573;
-  --pane-border: #dce2ea;
+  --pane-surface: #f5f5f5;
+  --pane-surface-hover: #eaeaea;
+  --pane-text: #1a1a1a;
+  --pane-text-muted: #636363;
+  --pane-border: #e0e0e0;
   --pane-accent: #2563eb;
   --pane-accent-soft: rgba(37, 99, 235, 0.12);
   --pane-ok: #16a34a;
